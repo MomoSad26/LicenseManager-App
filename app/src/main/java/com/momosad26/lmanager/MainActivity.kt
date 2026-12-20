@@ -211,7 +211,7 @@ private enum class LManagerTab(val label: String) {
     APPS("Aplicaciones"), ISSUE("Emitir"), HISTORY("Historial")
 }
 
-private enum class IdentityBackupAction { CREATE, VERIFY, RESTORE, FULL_CREATE, FULL_RESTORE }
+private enum class IdentityBackupAction { CREATE, VERIFY, RESTORE, FULL_CREATE }
 
 private data class BackupDialogRequest(
     val action: IdentityBackupAction,
@@ -339,11 +339,6 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                         backupPassword = ""
                         backupPasswordConfirmation = ""
                     },
-                    onRestoreFullBackup = {
-                        pendingPickerAction = IdentityBackupAction.FULL_RESTORE
-                        pendingPickerProfile = null
-                        backupFilePicker.launch(arrayOf("*/*"))
-                    }
                 )
                 LManagerTab.ISSUE -> IssueScreen(
                     profiles = profiles,
@@ -493,9 +488,15 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                                 IdentityBackupAction.RESTORE -> {
                                     val uri = requireNotNull(selectedRequest.uri)
                                     val bytes = readIdentityBackup(context, uri)
-                                    val restoredProfile = backupManager.restoreBackup(bytes, passwordValue)
-                                    dao.restoreApp(restoredProfile)
-                                    BackupOperationResult.Restored(restoredProfile)
+                                    if (FullBackupManager.isFullBackup(bytes)) {
+                                        val restoredProfiles = FullBackupManager(keyManager).restoreBackup(bytes, passwordValue)
+                                        dao.restoreApps(restoredProfiles)
+                                        BackupOperationResult.FullRestored(restoredProfiles)
+                                    } else {
+                                        val restoredProfile = backupManager.restoreBackup(bytes, passwordValue)
+                                        dao.restoreApp(restoredProfile)
+                                        BackupOperationResult.Restored(restoredProfile)
+                                    }
                                 }
                                 IdentityBackupAction.FULL_CREATE -> {
                                     val backupBytes = FullBackupManager(keyManager).createBackup(profiles, passwordValue)
@@ -503,13 +504,6 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                                     val file = File(directory, "LManager-Completo-${System.currentTimeMillis()}.lmbak")
                                     file.writeBytes(backupBytes)
                                     BackupOperationResult.Created("${profiles.size} aplicaciones", file)
-                                }
-                                IdentityBackupAction.FULL_RESTORE -> {
-                                    val uri = requireNotNull(selectedRequest.uri)
-                                    val bytes = readIdentityBackup(context, uri)
-                                    val restoredProfiles = FullBackupManager(keyManager).restoreBackup(bytes, passwordValue)
-                                    dao.restoreApps(restoredProfiles)
-                                    BackupOperationResult.FullRestored(restoredProfiles)
                                 }
                             }
                         }
@@ -558,8 +552,7 @@ private fun AppsScreen(
     onCreateBackup: (AppProfileEntity) -> Unit,
     onVerifyBackup: (AppProfileEntity) -> Unit,
     onRestoreBackup: () -> Unit,
-    onCreateFullBackup: () -> Unit,
-    onRestoreFullBackup: () -> Unit
+    onCreateFullBackup: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
@@ -575,7 +568,7 @@ private fun AppsScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     TextButton(onClick = onCreateFullBackup) { Text("Respaldo completo") }
-                    TextButton(onClick = onRestoreFullBackup) { Text("Restaurar respaldo") }
+                    TextButton(onClick = onRestoreBackup) { Text("Restaurar respaldo") }
                 }
             }
         }
@@ -804,7 +797,6 @@ private fun BackupPasswordDialog(
         IdentityBackupAction.VERIFY -> "Verificar respaldo"
         IdentityBackupAction.RESTORE -> "Restaurar identidad"
         IdentityBackupAction.FULL_CREATE -> "Crear respaldo completo"
-        IdentityBackupAction.FULL_RESTORE -> "Restaurar respaldo completo"
     }
     val canContinue = password.length >= IdentityBackupManager.MIN_PASSWORD_LENGTH &&
         (!isCreate || password == confirmation)
@@ -820,11 +812,9 @@ private fun BackupPasswordDialog(
                         IdentityBackupAction.VERIFY ->
                             "Introduce la contraseña usada al crear el archivo .lmbak. Se comprobarán su integridad, la pareja de claves y la aplicación a la que pertenece."
                         IdentityBackupAction.RESTORE ->
-                            "La identidad y el perfil de aplicación se recuperarán desde el archivo .lmbak. Si ya existe un perfil con el mismo ID, se reemplazará su identidad de firma."
+                            "LManager reconocerá si el archivo es un respaldo individual o completo. Si es completo, recuperará todas las aplicaciones y sus identidades; si es individual, recuperará solo ese perfil."
                         IdentityBackupAction.FULL_CREATE ->
                             "Se incluirán todas las aplicaciones registradas y sus identidades criptográficas en un solo archivo cifrado. Usa una contraseña independiente de al menos 12 caracteres."
-                        IdentityBackupAction.FULL_RESTORE ->
-                            "Se restaurarán todas las aplicaciones y sus identidades del archivo. Los perfiles con el mismo ID se actualizarán; los demás se conservarán."
                     }
                 )
                 OutlinedTextField(
@@ -864,7 +854,6 @@ private fun BackupPasswordDialog(
                         IdentityBackupAction.VERIFY -> "Verificar"
                         IdentityBackupAction.RESTORE -> "Restaurar"
                         IdentityBackupAction.FULL_CREATE -> "Crear y compartir"
-                        IdentityBackupAction.FULL_RESTORE -> "Restaurar todo"
                     }
                 )
             }
