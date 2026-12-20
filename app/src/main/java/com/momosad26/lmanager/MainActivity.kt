@@ -543,6 +543,11 @@ private fun AppsScreen(
                 TextButton(onClick = onRestoreBackup) { Text("Restaurar respaldo") }
             }
         }
+        Text(
+            "Migración beta 1.1: las identidades antiguas se reemplazan por claves recuperables cuando se usan por primera vez. Las licencias beta anteriores dejarán de validar. Exporta la nueva clave pública PEM y actualiza cada aplicación cliente.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error
+        )
         if (profiles.isEmpty()) {
             EmptyState("Comienza creando tu primera aplicación",
                 "Cada aplicación tendrá una clave de firma independiente y su historial.")
