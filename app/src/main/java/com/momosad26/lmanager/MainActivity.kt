@@ -71,6 +71,7 @@ import com.momosad26.lmanager.security.SigningKeyManager
 import com.momosad26.lmanager.security.IdentityBackupManager
 import com.momosad26.lmanager.security.BackupVerification
 import com.momosad26.lmanager.security.LocalPasswordStore
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -469,8 +470,7 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                                 }
                                 IdentityBackupAction.VERIFY -> {
                                     val uri = requireNotNull(selectedRequest.uri)
-                                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                                        ?: error("No se pudo leer el archivo seleccionado.")
+                                    val bytes = readIdentityBackup(context, uri)
                                     val verification = backupManager.verifyBackup(
                                         bytes,
                                         passwordValue,
@@ -480,8 +480,7 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                                 }
                                 IdentityBackupAction.RESTORE -> {
                                     val uri = requireNotNull(selectedRequest.uri)
-                                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                                        ?: error("No se pudo leer el archivo seleccionado.")
+                                    val bytes = readIdentityBackup(context, uri)
                                     val restoredProfile = backupManager.restoreBackup(bytes, passwordValue)
                                     dao.restoreApp(restoredProfile)
                                     BackupOperationResult.Restored(restoredProfile)
@@ -822,6 +821,24 @@ private fun BackupPasswordDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
     )
+}
+
+private fun readIdentityBackup(context: Context, uri: Uri): ByteArray {
+    val input = context.contentResolver.openInputStream(uri)
+        ?: throw IllegalArgumentException("No se pudo abrir el archivo seleccionado.")
+    val output = ByteArrayOutputStream()
+    input.use { stream ->
+        val buffer = ByteArray(8_192)
+        var total = 0
+        while (true) {
+            val count = stream.read(buffer)
+            if (count < 0) break
+            total += count
+            require(total <= 1_048_576) { "El respaldo supera el tamaño máximo permitido de 1 MB." }
+            output.write(buffer, 0, count)
+        }
+    }
+    return output.toByteArray()
 }
 
 private fun shareIdentityBackup(context: Context, file: File) {
