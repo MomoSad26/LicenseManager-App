@@ -80,6 +80,9 @@ Las licencias v1 anteriores contienen `keyId`, `payload` y `signature`, pero no 
 
 ## Recuperación de la autoridad raíz
 
+La autoridad raíz se crea explícitamente desde la acción **Crear / exportar clave raíz pública**. Las operaciones de emisión y respaldo completo exigen que esa identidad ya exista; no generan silenciosamente una raíz nueva cuando falta. En una instalación posterior, restaura primero el respaldo completo v2 antes de emitir licencias.
+
+
 La raíz debe conservarse durante toda la vida de las aplicaciones cliente. License Manager genera la autoridad raíz una vez, la almacena cifrada localmente y la incluye en los respaldos completos v2. Tras reinstalar LManager, restaura el **respaldo completo** para recuperar la misma raíz y las identidades de emisión de las aplicaciones.
 
 Los respaldos individuales de perfil no contienen la autoridad raíz. Si se pierde la clave privada raíz y no existe un respaldo completo recuperable, una raíz nueva no será reconocida por aplicaciones que tengan fijada la raíz anterior; esas aplicaciones necesitarán una migración de confianza deliberada.
