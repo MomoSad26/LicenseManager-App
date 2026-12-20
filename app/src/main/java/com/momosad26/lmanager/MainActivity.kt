@@ -574,7 +574,7 @@ private fun AppsScreen(
                     Text(" Añadir")
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    TextButton(onClick = onExportRootKey) { Text("Exportar clave raíz pública") }
+                    TextButton(onClick = onExportRootKey) { Text("Crear / exportar clave raíz pública") }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     TextButton(onClick = onCreateFullBackup) { Text("Respaldo completo") }
