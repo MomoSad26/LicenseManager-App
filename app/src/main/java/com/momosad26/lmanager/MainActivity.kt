@@ -613,7 +613,7 @@ private fun AppsScreen(
                                 TextButton(onClick = { onSelect(profile) }) { Text("Seleccionar") }
                                 TextButton(onClick = { onExportKey(profile) }) {
                                     Icon(Icons.Default.Key, contentDescription = null)
-                                    Text(" Clave pública")
+                                    Text(" Clave de emisión")
                                 }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
