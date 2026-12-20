@@ -12,3 +12,6 @@ captures/
 # Android release signing material (never commit keystores or signing files)
 *.jks
 *.keystore
+
+# Portable identity backup files contain encrypted private signing keys
+*.lmbak
