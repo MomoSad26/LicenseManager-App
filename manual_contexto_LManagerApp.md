@@ -23,7 +23,7 @@ La herramienta privada Probador de licencias comprueba el intercambio de licenci
 Los cambios de la arquitectura v2 están preparados en la rama feature/license-v2-root-chain; no confundirlos con una versión ya integrada en main.
 
 - Pull request: [#1](https://github.com/MomoSad26/LicenseManager-App/pull/1), abierto.
-- Rama comparada con main: 17 commits por delante en la revisión del 20-12-2026.
+- Rama comparada con main: 18 commits por delante en la revisión del 20-12-2026.
 - Compilación de validación PR: [GitHub Actions run 50675964039](https://github.com/MomoSad26/LicenseManager-App/actions/runs/50675964039), **correcta** (APK Debug compilado).
 - El workflow de PR comprueba compilación Debug. No comprueba por sí solo la firma Release ni las pruebas físicas de Android.
 - No se ha confirmado todavía una prueba de extremo a extremo en teléfono de emisión de LManager → importación en Probador.
