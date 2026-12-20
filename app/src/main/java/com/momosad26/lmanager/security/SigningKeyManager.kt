@@ -53,7 +53,7 @@ class SigningKeyManager {
     }
 
     fun exportPublicKeyPem(alias: String): String {
-        val encoded = Base64.encodeToString(getPublicKey(alias).encoded, Base64.MIME)
+        val encoded = Base64.encodeToString(getPublicKey(alias).encoded, Base64.DEFAULT)
         return "-----BEGIN PUBLIC KEY-----\n$encoded\n-----END PUBLIC KEY-----"
     }
 
