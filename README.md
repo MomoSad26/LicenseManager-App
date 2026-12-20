@@ -6,37 +6,41 @@
 
 - Register multiple products/apps in one local catalog.
 - Generate an independent ECDSA P-256 signing identity for every registered app.
-- Issue device-bound, time-limited or perpetual license files.
+- Maintain one long-lived ECDSA P-256 root authority that certifies application signing identities.
+- Issue device-bound, time-limited or perpetual **LMANAGER-LICENSE v2** files.
+- Include the issuer public key, root public key and root-signed issuer certificate in each v2 license.
 - Keep a local issue history in Room.
-- Copy or share license files directly from Android.
-- Export each app's public key as PEM for integration into the corresponding client app.
-- Create, verify and restore password-encrypted `.lmbak` identity backups.
-- Protect access to the LManager interface with a local master password.
+- Copy license JSON or share license files directly from Android.
+- Export the root public key PEM for pinning in future client applications.
+- Create, verify and restore password-encrypted identity backups.
 
 ## Security model
 
-- Each product has its own ECDSA P-256 signing key.
-- Private keys are software-generated so they can be included in a portable backup, but they are encrypted at rest with AES-256-GCM using a per-install AES key protected by Android Keystore.
-- A portable `.lmbak` file encrypts the identity metadata, PKCS#8 private key and X.509 SubjectPublicKeyInfo public key with AES-256-GCM. Its encryption key is derived from a separate user-supplied backup password using PBKDF2-HMAC-SHA256 (600,000 iterations).
-- The backup password is never stored by LManager. Losing both the local identity and the backup password/file makes the identity unrecoverable.
-- Public keys are safe to distribute to the matching client application.
-- License signing works offline after an app profile has been created or restored.
-- A local master password gates the app interface. It is an additional access-control layer, not a replacement for Android device security.
-- **Beta migration:** the previous beta used non-exportable EC keys directly in Android Keystore. Those keys cannot be exported; on first use after this update, LManager replaces them with new recoverable identities. Previously issued beta licenses signed by the old key will no longer verify. Export the new PEM public key and update each test client.
+- Each registered product has its own ECDSA P-256 license-signing key.
+- The root authority signs a certificate binding the product ID, Android Package ID, issuer Key ID and issuer public key.
+- Key IDs are SHA-256 fingerprints of the SPKI public-key bytes, encoded as Base64URL with a `sha256-` prefix.
+- Applications must pin the root public key in their own code. They must not trust an arbitrary root key merely because it is present in a license.
+- The root private key and per-product private keys are stored encrypted locally with AES-256-GCM using a wrapping key protected by Android Keystore.
+- License files contain public keys and signatures only; they never contain private keys.
+- A local master password gates the LManager interface. It is an additional access-control layer, not a replacement for Android device security.
 
-## Identity recovery workflow
+## Identity and root recovery
 
-1. In **Aplicaciones**, choose **Crear respaldo** for each app.
-2. Create a separate strong backup passphrase (at least 12 characters) and save the generated `.lmbak` file outside the phone.
-3. Use **Verificar respaldo** to check the password, file integrity, app identity and key-pair correspondence.
-4. After reinstalling LManager or moving to another phone, choose **Restaurar respaldo**, select the `.lmbak` file and enter its password. The app profile and signing identity are restored.
+1. Use **Clave raíz pública** to export the root PEM for pinning in client applications.
+2. Create **Respaldo completo** with a separate strong password (at least 12 characters) and save the resulting `.lmbak` outside the phone.
+3. Restore that full backup after reinstalling LManager or changing devices. It restores the root authority and all product signing identities.
+4. Keep at least two copies of the full backup and store the password separately.
 
-See [docs/FORMATO_RESPALDO.md](docs/FORMATO_RESPALDO.md) for the file contract and recovery cautions.
+Individual profile backups remain available for recovering one product key, but they do not contain the root authority. They are not a substitute for a full backup when preserving the trust root.
 
-## License contract
+See [docs/FORMATO_RESPALDO.md](docs/FORMATO_RESPALDO.md) for backup formats and [docs/FORMATO_LICENCIA.md](docs/FORMATO_LICENCIA.md) for the v2 license contract, compatibility, and client verification requirements.
 
-Version 1 uses a custom JSON `.lic` envelope with ECDSA P-256 / SHA-256. The signature format remains unchanged by this key-storage update. See [docs/FORMATO_LICENCIA.md](docs/FORMATO_LICENCIA.md) before implementing verification in a client app. Do not mix this format with Ed25519/JWS or earlier experimental license formats.
+## Compatibility
+
+- Newly issued licenses use v2.
+- Older v1 licenses remain documented. They do not contain their public key or a root-signed issuer certificate.
+- Full backup v2 includes the root authority. Existing full backup v1 files remain restorable, but do not contain a root authority.
 
 ## Build
 
-The GitHub Actions workflow is currently manual and builds a signed release APK. It requires the repository signing secrets documented in `manual_contexto_LManagerApp.md`. The project uses Android Gradle Plugin 8.7.3, Gradle 8.9 and JDK 17.
+The GitHub Actions workflow currently supports a manual signed release build. It requires the repository signing secrets documented in `manual_contexto_LManagerApp.md`. The project uses Android Gradle Plugin 8.7.3, Gradle 8.9 and JDK 17.
