@@ -517,3 +517,18 @@ Este archivo describe lo que existe y lo que se ha decidido, no lo que se espera
 - [Formato de licencia v1](docs/FORMATO_LICENCIA.md)
 - [Workflow Android](.github/workflows/android.yml)
 - [Última compilación verificada](https://github.com/MomoSad26/LicenseManager-App/actions/runs/50653685511)
+
+
+## 15. Firma Android release (configuración añadida)
+
+La compilación release utiliza una identidad de firma Android independiente de las claves ECDSA que LManager crea para emitir licencias.
+
+- El keystore de distribución se mantiene fuera del repositorio.
+- GitHub Actions recibe el keystore mediante el secreto `ANDROID_KEYSTORE_BASE64` y las credenciales mediante `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` y `ANDROID_KEY_PASSWORD`.
+- El workflow reconstruye el archivo temporalmente dentro de `$RUNNER_TEMP`, limita sus permisos y lo elimina al finalizar.
+- Gradle lee las credenciales desde variables de entorno; no hay contraseñas escritas en los archivos versionados.
+- Push a `main` y ejecución manual generan APK debug y, cuando están disponibles los secretos, APK release firmado. Los pull requests generan solamente debug, para no exponer secretos a código de PR.
+- El artefacto release se publica como `LManager-release-signed-apk` con retención de 30 días.
+- `.gitignore` excluye archivos `.jks` y `.keystore`.
+
+**Estado:** configuración preparada en el repositorio; no declarar el APK firmado hasta que GitHub Actions complete con éxito el paso `assembleRelease` y se verifique el artefacto resultante.
