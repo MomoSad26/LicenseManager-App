@@ -26,6 +26,8 @@
 
 ## Identity and root recovery
 
+La primera raíz se inicializa explícitamente con **Crear / exportar clave raíz pública**. La emisión y los respaldos completos se detienen si la raíz no está disponible; no la regeneran silenciosamente. Después de reinstalar, restaura el respaldo completo v2 antes de emitir nuevas licencias.
+
 1. Use **Clave raíz pública** to export the root PEM for pinning in client applications.
 2. Create **Respaldo completo** with a separate strong password (at least 12 characters) and save the resulting `.lmbak` outside the phone.
 3. Restore that full backup after reinstalling LManager or changing devices. It restores the root authority and all product signing identities.
