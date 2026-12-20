@@ -1,139 +1,65 @@
-# LManager identity backup format v1
+# Formato de respaldo de identidades LManager
 
-LManager exports one registered application's signing identity as a JSON file with the `.lmbak` extension. The backup is intended to survive app uninstall, app-data deletion and migration to another Android device.
+LManager admite respaldos portátiles cifrados `.lmbak`. Estos archivos permiten recuperar claves después de desinstalar la aplicación, borrar sus datos o cambiar de teléfono.
 
-The `.lmbak` file is independent of the local Android Keystore wrapping key. It can be restored on a fresh LManager installation using only the file and the backup password.
+## Respaldo individual v1
 
-## Cryptography
+Los respaldos individuales conservan el formato `LMANAGER-IDENTITY-BACKUP` v1. Contienen la identidad de firma de un perfil (metadatos, clave privada PKCS#8 y clave pública SPKI) cifrada con:
 
-| Field | Value |
+- PBKDF2-HMAC-SHA256, 600.000 iteraciones.
+- Clave AES de 256 bits.
+- AES-256-GCM, nonce de 12 bytes y etiqueta de autenticación de 128 bits.
+- Salt aleatorio de 16 bytes.
+- Contraseña independiente de al menos 12 caracteres.
+
+La autoridad raíz no se incluye en un respaldo individual.
+
+## Respaldo completo v2 (recomendado)
+
+El respaldo completo usa el formato `LMANAGER-FULL-BACKUP`, versión 2, y contiene en un único archivo cifrado:
+
+- Todos los perfiles de aplicaciones registrados.
+- La clave privada y pública de emisión de cada perfil.
+- La identidad de la autoridad raíz (clave privada PKCS#8, clave pública SPKI y huella).
+- Los metadatos necesarios para comprobar las identidades.
+
+Parámetros criptográficos:
+
+| Campo | Valor |
 |---|---|
-| Signing key | ECDSA P-256 / secp256r1 |
-| Private-key encoding | PKCS#8 DER |
-| Public-key encoding | X.509 SubjectPublicKeyInfo DER |
 | KDF | PBKDF2-HMAC-SHA256 |
-| PBKDF2 iterations | 600,000 |
-| Salt | 16 random bytes |
-| Derived key | 256 bits |
-| Encryption/authentication | AES-256-GCM |
-| Nonce | 12 random bytes |
-| Authentication tag | 128 bits |
-| Binary encoding | Base64URL without padding |
+| Iteraciones | 600.000 |
+| Clave derivada | 256 bits |
+| Cifrado/autenticación | AES-256-GCM |
+| Salt | 16 bytes aleatorios |
+| Nonce | 12 bytes aleatorios |
+| Etiqueta | 128 bits |
+| Contraseña | mínimo 12 caracteres |
+| Tamaño máximo | 10 MiB |
 
-The backup password must contain at least 12 characters. LManager does not store it and cannot reset or recover it. Use a unique passphrase that is not the LManager master password.
+El AAD es `LMANAGER-FULL-BACKUP|2|PBKDF2WithHmacSHA256|600000|AES-256-GCM`.
 
-## Outer envelope
+Antes de restaurar, LManager descifra el contenido, valida los perfiles y Package IDs, verifica todas las parejas privada/pública ECDSA P-256 y comprueba que la huella de la autoridad raíz corresponda a su clave pública. Solo después importa las identidades.
 
-The outer JSON contains only the format/version, cryptographic parameters, salt, nonce and authenticated ciphertext:
+### Recuperación tras reinstalación
 
-```json
-{
-  "format": "LMANAGER-IDENTITY-BACKUP",
-  "version": 1,
-  "kdf": "PBKDF2WithHmacSHA256",
-  "iterations": 600000,
-  "cipher": "AES-256-GCM",
-  "salt": "BASE64URL",
-  "nonce": "BASE64URL",
-  "ciphertext": "BASE64URL"
-}
-```
+1. Antes de desinstalar o cambiar de teléfono, crea **Respaldo completo**.
+2. Guarda al menos dos copias fuera del dispositivo.
+3. Conserva la contraseña de respaldo en un lugar separado.
+4. En la instalación nueva, usa **Restaurar respaldo** e introduce la contraseña.
 
-The fixed authenticated additional data (AAD) is the UTF-8 string:
+Restaurar este respaldo completo permite que LManager vuelva a emitir licencias con una clave de emisión recuperada y con la misma autoridad raíz que ya reconocen las aplicaciones cliente.
 
-```text
-LMANAGER-IDENTITY-BACKUP|1|PBKDF2WithHmacSHA256|600000|AES-256-GCM
-```
+### Compatibilidad
 
-The salt and nonce are supplied to the KDF and AES-GCM respectively. Any wrong password or modified encrypted contents causes authenticated decryption to fail.
+LManager continúa aceptando respaldos completos v1. Estos contienen perfiles e identidades de emisión, pero no la autoridad raíz. Si se restaura un respaldo v1, no se recupera la raíz anterior; para mantener la confianza de clientes existentes se necesita un respaldo completo v2 de la instalación que creó la raíz.
 
-## Encrypted payload
+Los respaldos individuales v1 siguen siendo válidos para recuperar una sola identidad de aplicación, pero no sustituyen al respaldo completo cuando se necesita recuperar la autoridad raíz.
 
-After successful decryption, the payload is JSON with these fields:
+## Protección y límites
 
-- `profileId`: UUID of the Room application profile.
-- `name`: visible app name.
-- `packageId`: Android package ID.
-- `keyAlias`: local alias derived from `profileId`.
-- `createdAt`: profile creation time in Unix epoch seconds.
-- `algorithm`: `ECDSA-P256-SHA256-DER`.
-- `privateKeyPkcs8`: private key bytes, Base64URL without padding.
-- `publicKeySpki`: public key bytes, Base64URL without padding.
-
-The profile ID, application metadata and key material are all encrypted. The password is never written into the file.
-
-## Verification and restore requirements
-
-Before accepting a backup, LManager:
-
-1. Checks the outer format and exact supported cryptographic parameters.
-2. Authenticates and decrypts using the supplied password.
-3. Validates the profile ID, package ID, alias and metadata.
-4. Decodes the private/public keys using the EC KeyFactory.
-5. Signs a fixed validation challenge with the private key and verifies it with the included public key.
-6. When verifying for an existing profile, also compares the backup public key with the currently installed identity.
-
-Restoration stores the recovered private/public pair in the app's private `noBackupFilesDir`, encrypted with AES-GCM. The local AES wrapping key is generated and retained in Android Keystore. It is not exported and is not included in `.lmbak`.
-
-Restoring a profile with an ID that already exists replaces that profile's local row and signing identity. The Room history is not included in this backup format.
-
-## User workflow
-
-- **Create:** Applications → app card → Create backup → enter and confirm a separate password → share/save the `.lmbak` file.
-- **Verify:** app card → Verify backup → choose the file → enter its password.
-- **Restore:** Applications → Restore backup → choose the file → enter its password.
-
-Store at least two copies of each `.lmbak` file outside the phone. Keep the password in a separate protected location. Verify a newly created backup before relying on it.
-
-## Beta migration warning
-
-Earlier beta builds generated non-exportable ECDSA keys directly in Android Keystore. Those private keys cannot be extracted or converted to this backup format. This beta update replaces an old identity with a new ECDSA P-256 pair on its first use. Licenses signed by the old pair will no longer verify against the new PEM public key; re-export the public key and update the relevant client app. Create a new `.lmbak` backup immediately after migration.
-
-## Limitations
-
-- The backup does not include issued-license history, master-password verifier, app settings or Android distribution-signing credentials.
-- Losing the `.lmbak` file and its password means the identity cannot be recovered.
-- PBKDF2 and AES-GCM protect the portable copy, but a weak password can still be guessed offline. Use a long, unique passphrase.
-- The current UI limits imported backup files to 1 MiB.
-- This is a beta format. A future incompatible change must increment the backup version and retain explicit version handling.
-
-
-## Full backup: all registered applications
-
-LManager also supports a single full-backup file containing all registered application profiles and their signing identities. This is a separate envelope and payload format; existing individual identity backups (`LMANAGER-IDENTITY-BACKUP` v1) remain compatible and unchanged.
-
-### Full-backup envelope
-
-The file uses the same `.lmbak` extension and the same cryptographic protection:
-
-- Format: `LMANAGER-FULL-BACKUP`
-- Version: `1`
-- KDF: PBKDF2-HMAC-SHA256, 600,000 iterations
-- Encryption/authentication: AES-256-GCM
-- Random 16-byte salt and 12-byte nonce
-- Minimum password length: 12 characters
-- Maximum supported file size: 10 MiB
-- Maximum number of profiles: 500
-
-The authenticated additional data is:
-
-```text
-LMANAGER-FULL-BACKUP|1|PBKDF2WithHmacSHA256|600000|AES-256-GCM
-```
-
-### Encrypted payload
-
-The payload contains a `profiles` array. Each item stores the profile UUID, display name, package ID, key alias, creation timestamp, signing algorithm, private key PKCS#8 and public key X.509/SPKI. All profile metadata and key material remain inside the AES-GCM ciphertext.
-
-Before restoration, LManager decrypts and validates the complete list, checks unique profile IDs and metadata, and verifies every ECDSA P-256 private/public key pair. It then imports the identities and restores the profile rows. Existing rows with matching IDs are replaced; unrelated profiles already on the device are retained.
-
-### What is and is not included
-
-The full backup contains all registered application profiles and their signing identities. It does **not** include issued-license history, the master-password verifier, app preferences, or Android APK distribution-signing credentials. Those items remain local or require separate backup procedures.
-
-### User workflow
-
-- **Create full backup:** Applications → **Respaldo completo** → enter and confirm a separate password → share/save the single `.lmbak` file.
-- **Restore:** Applications → **Restaurar respaldo** → select the `.lmbak` file → enter its password. LManager detects whether the file contains one identity or a full set and restores accordingly.
-
-Keep at least two copies of the full backup outside the phone and store its password separately. Test restoration on a second device before relying on it as the only recovery copy.
+- La contraseña no se guarda y no se puede recuperar desde LManager.
+- No guardes la contraseña junto al archivo de respaldo.
+- No compartas un respaldo completo: contiene claves privadas de emisión y de autoridad raíz.
+- La clave raíz pública se puede distribuir a las aplicaciones; la privada nunca debe incluirse en la aplicación cliente.
+- Si se pierden el respaldo completo y su contraseña, no será posible recuperar la raíz anterior.
