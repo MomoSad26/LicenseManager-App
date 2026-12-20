@@ -69,6 +69,7 @@ import com.momosad26.lmanager.data.LicenseDatabase
 import com.momosad26.lmanager.license.LicenseIssuer
 import com.momosad26.lmanager.security.SigningKeyManager
 import com.momosad26.lmanager.security.IdentityBackupManager
+import com.momosad26.lmanager.security.FullBackupManager
 import com.momosad26.lmanager.security.BackupVerification
 import com.momosad26.lmanager.security.LocalPasswordStore
 import java.io.ByteArrayOutputStream
@@ -210,7 +211,7 @@ private enum class LManagerTab(val label: String) {
     APPS("Aplicaciones"), ISSUE("Emitir"), HISTORY("Historial")
 }
 
-private enum class IdentityBackupAction { CREATE, VERIFY, RESTORE }
+private enum class IdentityBackupAction { CREATE, VERIFY, RESTORE, FULL_CREATE, FULL_RESTORE }
 
 private data class BackupDialogRequest(
     val action: IdentityBackupAction,
@@ -222,6 +223,7 @@ private sealed interface BackupOperationResult {
     data class Created(val profileName: String, val file: File) : BackupOperationResult
     data class Verified(val verification: BackupVerification) : BackupOperationResult
     data class Restored(val profile: AppProfileEntity) : BackupOperationResult
+    data class FullRestored(val profiles: List<AppProfileEntity>) : BackupOperationResult
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -329,6 +331,16 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                     },
                     onRestoreBackup = {
                         pendingPickerAction = IdentityBackupAction.RESTORE
+                        pendingPickerProfile = null
+                        backupFilePicker.launch(arrayOf("*/*"))
+                    },
+                    onCreateFullBackup = {
+                        backupDialogRequest = BackupDialogRequest(IdentityBackupAction.FULL_CREATE)
+                        backupPassword = ""
+                        backupPasswordConfirmation = ""
+                    },
+                    onRestoreFullBackup = {
+                        pendingPickerAction = IdentityBackupAction.FULL_RESTORE
                         pendingPickerProfile = null
                         backupFilePicker.launch(arrayOf("*/*"))
                     }
@@ -485,6 +497,20 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                                     dao.restoreApp(restoredProfile)
                                     BackupOperationResult.Restored(restoredProfile)
                                 }
+                                IdentityBackupAction.FULL_CREATE -> {
+                                    val backupBytes = FullBackupManager(keyManager).createBackup(profiles, passwordValue)
+                                    val directory = File(context.cacheDir, "backups").apply { mkdirs() }
+                                    val file = File(directory, "LManager-Completo-${System.currentTimeMillis()}.lmbak")
+                                    file.writeBytes(backupBytes)
+                                    BackupOperationResult.Created("${profiles.size} aplicaciones", file)
+                                }
+                                IdentityBackupAction.FULL_RESTORE -> {
+                                    val uri = requireNotNull(selectedRequest.uri)
+                                    val bytes = readIdentityBackup(context, uri)
+                                    val restoredProfiles = FullBackupManager(keyManager).restoreBackup(bytes, passwordValue)
+                                    dao.restoreApps(restoredProfiles)
+                                    BackupOperationResult.FullRestored(restoredProfiles)
+                                }
                             }
                         }
                     }
@@ -507,6 +533,11 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                                 selectedTab = LManagerTab.APPS
                                 notice = "Identidad restaurada para ${operation.profile.name}. Ya puedes emitir con la clave recuperada."
                             }
+                            is BackupOperationResult.FullRestored -> {
+                                selectedProfileId = operation.profiles.firstOrNull()?.id
+                                selectedTab = LManagerTab.APPS
+                                notice = "Respaldo completo restaurado: ${operation.profiles.size} aplicaciones y sus identidades originales."
+                            }
                         }
                     }.onFailure {
                         notice = it.message ?: "No se pudo completar la operación de respaldo."
@@ -526,7 +557,9 @@ private fun AppsScreen(
     onExportKey: (AppProfileEntity) -> Unit,
     onCreateBackup: (AppProfileEntity) -> Unit,
     onVerifyBackup: (AppProfileEntity) -> Unit,
-    onRestoreBackup: () -> Unit
+    onRestoreBackup: () -> Unit,
+    onCreateFullBackup: () -> Unit,
+    onRestoreFullBackup: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
@@ -540,7 +573,10 @@ private fun AppsScreen(
                     Icon(Icons.Default.Add, contentDescription = null)
                     Text(" Añadir")
                 }
-                TextButton(onClick = onRestoreBackup) { Text("Restaurar respaldo") }
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    TextButton(onClick = onCreateFullBackup) { Text("Respaldo completo") }
+                    TextButton(onClick = onRestoreFullBackup) { Text("Restaurar respaldo") }
+                }
             }
         }
         Text(
@@ -761,11 +797,14 @@ private fun BackupPasswordDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit
 ) {
-    val isCreate = request.action == IdentityBackupAction.CREATE
+    val isCreate = request.action == IdentityBackupAction.CREATE ||
+        request.action == IdentityBackupAction.FULL_CREATE
     val title = when (request.action) {
         IdentityBackupAction.CREATE -> "Crear respaldo cifrado"
         IdentityBackupAction.VERIFY -> "Verificar respaldo"
         IdentityBackupAction.RESTORE -> "Restaurar identidad"
+        IdentityBackupAction.FULL_CREATE -> "Crear respaldo completo"
+        IdentityBackupAction.FULL_RESTORE -> "Restaurar respaldo completo"
     }
     val canContinue = password.length >= IdentityBackupManager.MIN_PASSWORD_LENGTH &&
         (!isCreate || password == confirmation)
@@ -782,6 +821,10 @@ private fun BackupPasswordDialog(
                             "Introduce la contraseña usada al crear el archivo .lmbak. Se comprobarán su integridad, la pareja de claves y la aplicación a la que pertenece."
                         IdentityBackupAction.RESTORE ->
                             "La identidad y el perfil de aplicación se recuperarán desde el archivo .lmbak. Si ya existe un perfil con el mismo ID, se reemplazará su identidad de firma."
+                        IdentityBackupAction.FULL_CREATE ->
+                            "Se incluirán todas las aplicaciones registradas y sus identidades criptográficas en un solo archivo cifrado. Usa una contraseña independiente de al menos 12 caracteres."
+                        IdentityBackupAction.FULL_RESTORE ->
+                            "Se restaurarán todas las aplicaciones y sus identidades del archivo. Los perfiles con el mismo ID se actualizarán; los demás se conservarán."
                     }
                 )
                 OutlinedTextField(
@@ -820,6 +863,8 @@ private fun BackupPasswordDialog(
                         IdentityBackupAction.CREATE -> "Crear y compartir"
                         IdentityBackupAction.VERIFY -> "Verificar"
                         IdentityBackupAction.RESTORE -> "Restaurar"
+                        IdentityBackupAction.FULL_CREATE -> "Crear y compartir"
+                        IdentityBackupAction.FULL_RESTORE -> "Restaurar todo"
                     }
                 )
             }
@@ -839,7 +884,7 @@ private fun readIdentityBackup(context: Context, uri: Uri): ByteArray {
             val count = stream.read(buffer)
             if (count < 0) break
             total += count
-            require(total <= 1_048_576) { "El respaldo supera el tamaño máximo permitido de 1 MB." }
+            require(total <= 10_485_760) { "El respaldo supera el tamaño máximo permitido de 10 MB." }
             output.write(buffer, 0, count)
         }
     }
