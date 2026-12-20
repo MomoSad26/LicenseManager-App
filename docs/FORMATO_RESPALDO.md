@@ -43,6 +43,9 @@ Antes de restaurar, LManager descifra el contenido, valida los perfiles y Packag
 
 ### Recuperación tras reinstalación
 
+En una primera instalación, inicializa la autoridad raíz desde **Crear / exportar clave raíz pública** antes de emitir licencias o crear el primer respaldo completo. La emisión y el respaldo completo no regeneran una raíz ausente: muestran un error y requieren restaurar el respaldo o inicializar explícitamente una raíz nueva.
+
+
 1. Antes de desinstalar o cambiar de teléfono, crea **Respaldo completo**.
 2. Guarda al menos dos copias fuera del dispositivo.
 3. Conserva la contraseña de respaldo en un lugar separado.
