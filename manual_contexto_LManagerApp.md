@@ -36,7 +36,7 @@ La aplicación está diseñada para trabajar sin conexión una vez instalada y c
 - Emisión desde una computadora como requisito.
 - Revocación remota instantánea de licencias offline.
 - Gestión de renovaciones o aprobaciones remotas.
-- Importación, restauración o migración de claves privadas entre teléfonos.
+- Sincronización automática de respaldos en la nube.
 - SDK cliente empaquetado como biblioteca reutilizable.
 - Integración automática con el código de Peter Services u otras aplicaciones.
 - Licencias Ed25519/JWS.
@@ -55,8 +55,8 @@ El futuro panel web y el sistema de licencias definido anteriormente son trabajo
 | Namespace | `com.momosad26.lmanager` |
 | Application ID de release | `com.momosad26.lmanager` |
 | Application ID de debug | `com.momosad26.lmanager.debug` |
-| Versión inicial | `1.0.0` |
-| Version code | `1` |
+| Versión actual | `1.1.0` |
+| Version code | `2` |
 | minSdk | API 26 (Android 8.0) |
 | compileSdk | 35 |
 | targetSdk | 35 |
@@ -116,13 +116,15 @@ Estructura principal actual:
 │       │   ├── license/
 │       │   │   └── LicenseIssuer.kt
 │       │   └── security/
+│       │       ├── IdentityBackupManager.kt
 │       │       ├── LocalPasswordStore.kt
 │       │       └── SigningKeyManager.kt
 │       └── res/
 │           ├── values/styles.xml
 │           └── xml/file_paths.xml
 ├── docs/
-│   └── FORMATO_LICENCIA.md
+│   ├── FORMATO_LICENCIA.md
+│   └── FORMATO_RESPALDO.md
 ├── build.gradle.kts
 ├── gradle.properties
 ├── settings.gradle.kts
@@ -134,7 +136,8 @@ Estructura principal actual:
 
 - `MainActivity.kt`: punto de entrada, control de acceso mediante contraseña, navegación inferior y pantallas de Aplicaciones, Emitir e Historial. Contiene actualmente gran parte de la interfaz y de la coordinación de acciones.
 - `data/LicenseDatabase.kt`: entidades Room, DAO, base de datos y singleton de acceso.
-- `security/SigningKeyManager.kt`: creación y uso de pares de claves en Android Keystore y exportación PEM de la clave pública.
+- `security/SigningKeyManager.kt`: generación ECDSA P-256, almacenamiento cifrado local de claves PKCS#8 y firma de licencias. El archivo privado se cifra con AES-GCM y una clave local protegida por Android Keystore.
+- `security/IdentityBackupManager.kt`: creación, descifrado, verificación y restauración de archivos `.lmbak` con PBKDF2-HMAC-SHA256 y AES-256-GCM.
 - `security/LocalPasswordStore.kt`: generación de sal, derivación PBKDF2 y verificación de la contraseña maestra.
 - `license/LicenseIssuer.kt`: creación del payload, serialización, firma y envoltura JSON del archivo `.lic`.
 - `docs/FORMATO_LICENCIA.md`: contrato técnico de la licencia v1 y ejemplo inicial de verificación Kotlin para aplicaciones cliente.
@@ -171,14 +174,12 @@ Desde la pestaña **Aplicaciones** se puede registrar un producto proporcionando
 El Package ID se comprueba mediante una expresión regular básica. Al registrar el perfil:
 
 1. Se genera un UUID para identificar el perfil.
-2. Se forma un alias único para Android Keystore.
-3. Se crea una clave ECDSA P-256.
-4. Se guarda el perfil en Room.
-5. El perfil aparece en el catálogo.
+2. Se deriva un alias estable a partir del UUID.
+3. Se crea un par de claves ECDSA P-256 exportable en memoria.
+4. La clave privada se guarda cifrada con AES-GCM en el directorio interno no respaldado por Android; la clave AES local reside en Android Keystore.
+5. Se guarda el perfil en Room.
 
-Cada perfil tiene una clave de firma distinta. La aplicación permite seleccionar el perfil y compartir/exportar su clave pública en formato PEM.
-
-La interfaz muestra la advertencia de que perder el acceso a la clave privada puede impedir nuevas emisiones con esa identidad.
+Cada perfil tiene una clave de firma distinta. La aplicación permite exportar la clave pública en PEM y crear un archivo `.lmbak` cifrado con contraseña independiente. La clave privada nunca se guarda en claro en el almacenamiento de la aplicación.
 
 ### 5.3 Emitir
 
@@ -264,13 +265,14 @@ Cada aplicación obtiene un par de claves:
 - Uso: firmar y verificar.
 - Digest: SHA-256.
 - API de firma: `SHA256withECDSA`.
-- Proveedor de almacenamiento: `AndroidKeyStore`.
+- Formato de clave privada: PKCS#8.
+- Formato de clave pública: X.509 SubjectPublicKeyInfo.
+- Cifrado local: AES-256-GCM con una clave AES no exportable guardada en Android Keystore.
+- La firma sigue usando `SHA256withECDSA`; el contrato del archivo `.lic` no cambia.
 
-La clave privada se genera dentro de Android Keystore y LManager no implementa una función para exportarla. La clave pública se puede recuperar desde el certificado del alias y exportarse como PEM SubjectPublicKeyInfo.
+La clave ECDSA se genera en software para permitir el respaldo portátil. Su representación PKCS#8 se cifra inmediatamente antes de persistirse en `noBackupFilesDir/signing-identities`. La clave AES local que protege esos archivos permanece en Android Keystore y no forma parte del archivo exportado.
 
-La implementación no solicita explícitamente StrongBox ni comprueba si la clave está respaldada por hardware. Por tanto, no se debe afirmar que todas las claves están siempre dentro de hardware seguro: eso depende del dispositivo y de la implementación Android.
-
-La configuración actual no requiere autenticación biométrica o PIN de usuario para cada firma (`setUserAuthenticationRequired(false)`).
+El hecho de que la clave de firma sea exportable para generar respaldos implica que ya no tiene la misma garantía de no exportabilidad que una clave EC generada dentro del hardware seguro. La protección depende del cifrado local, del bloqueo del dispositivo y de la contraseña del respaldo.
 
 ### 7.2 Regla de separación por aplicación
 
@@ -278,14 +280,17 @@ Cada perfil tiene su propio alias y par de claves. No reutilizar una única clav
 
 ### 7.3 Riesgo de pérdida y recuperación
 
-La arquitectura elegida prioriza que la clave privada no sea exportable. Eso tiene una consecuencia operativa esencial:
+La continuidad de una identidad depende de conservar un archivo `.lmbak` válido y su contraseña.
 
-- Si el teléfono se pierde, se restaura o la clave deja de estar disponible, LManager puede no poder volver a firmar licencias con esa identidad.
-- Desinstalar la aplicación o borrar sus datos puede dejar inaccesible la clave de Android Keystore y/o eliminar el perfil local que contiene el alias.
-- La exportación PEM conserva la parte pública, pero no permite volver a firmar.
-- No existe todavía mecanismo de recuperación, migración, rotación asistida o copia de seguridad de claves privadas.
+- **Crear respaldo:** desde la tarjeta de cada aplicación, se elige **Crear respaldo**, se define una contraseña independiente de al menos 12 caracteres y LManager genera/ comparte el archivo `.lmbak`.
+- **Verificar respaldo:** desde la misma tarjeta, se elige **Verificar respaldo**, se selecciona el archivo y se introduce su contraseña. Se verifica el formato, el descifrado autenticado, los metadatos y que la clave privada firme correctamente frente a la clave pública incluida. También se compara la clave pública con la identidad local cuando está disponible.
+- **Restaurar respaldo:** el botón **Restaurar respaldo** permite seleccionar un archivo `.lmbak`; la aplicación recupera el perfil y la identidad. Si ya existe el mismo ID de perfil, la restauración reemplaza su identidad local.
+- El archivo usa PBKDF2-HMAC-SHA256 con 600.000 iteraciones para derivar una clave AES-256 y AES-256-GCM para cifrar/autenticar el contenido.
+- El perfil, el identificador, el Package ID, el alias y ambas claves permanecen dentro del texto cifrado. El archivo no contiene la contraseña.
+- LManager no almacena ni puede recuperar la contraseña del respaldo. Se recomienda guardar el archivo y la contraseña en ubicaciones separadas y tener dos copias seguras del archivo.
+- El archivo local cifrado y la clave AES de Android Keystore no se respaldan por Android. Tras desinstalar o borrar datos, se debe restaurar desde `.lmbak`.
 
-**Antes de usar LManager como emisor de producción, se debe definir y probar un procedimiento de recuperación/rotación de identidades.** No se debe confiar la continuidad de una línea de producto a una única copia de una clave sin un plan de contingencia.
+**Migración beta incompatible:** las claves ECDSA antiguas generadas directamente en Android Keystore no son exportables. En el primer uso de una identidad antigua después de esta actualización, LManager crea una identidad recuperable nueva y elimina el alias antiguo. Las licencias beta firmadas con la clave anterior dejarán de verificarse con la nueva clave pública. Hay que volver a exportar el PEM y actualizar los verificadores de las aplicaciones cliente.
 
 ### 7.4 Contraseña maestra: límites actuales
 
@@ -456,8 +461,10 @@ Los artefactos de GitHub Actions son temporales y caducan según el período de 
 - [x] Contraseña maestra inicial.
 - [x] Persistencia local de perfiles mediante Room.
 - [x] Perfil independiente por aplicación.
-- [x] Clave ECDSA P-256 por perfil en Android Keystore.
+- [x] Clave ECDSA P-256 independiente por perfil.
+- [x] Almacenamiento local cifrado de claves privadas.
 - [x] Exportación de clave pública PEM.
+- [x] Crear, verificar y restaurar respaldos cifrados `.lmbak`.
 - [x] Emisión de licencias temporales.
 - [x] Emisión de licencias perpetuas.
 - [x] Vinculación de licencia a un código de dispositivo introducido por el operador.
@@ -475,7 +482,8 @@ Los artefactos de GitHub Actions son temporales y caducan según el período de 
 - [ ] Probar emisión temporal, perpetua, fechas y errores de entrada.
 - [ ] Integrar el verificador v1 en una aplicación cliente de prueba.
 - [ ] Probar una licencia real de extremo a extremo con Peter Services antes de declarar compatibilidad.
-- [ ] Definir recuperación, migración y rotación de identidades criptográficas.
+- [ ] Probar crear, verificar, restaurar y compartir archivos `.lmbak` en un dispositivo Android físico.
+- [ ] Probar restauración después de desinstalar/borrar datos y en un segundo teléfono.
 - [ ] Crear flujo de bloqueo al volver del segundo plano e inactividad.
 - [ ] Definir recuperación segura de acceso cuando se olvida la contraseña maestra.
 - [ ] Establecer límite de intentos y protección contra intentos reiterados.
