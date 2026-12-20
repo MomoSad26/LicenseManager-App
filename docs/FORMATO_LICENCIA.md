@@ -83,3 +83,12 @@ This example is a starting integration point. A production client must also pin 
 ## Compatibility warning
 
 Do not mix this format with Ed25519/JWS or another experimental license structure. The algorithm, payload serialization and signature encoding are part of the verification contract. A format change requires a new version.
+
+
+## Beta signing-key migration
+
+The current beta stores recoverable ECDSA P-256 signing identities encrypted locally and supports password-encrypted `.lmbak` backups. Earlier beta builds generated non-exportable keys directly inside Android Keystore. Those old private keys cannot be exported.
+
+On first use of an old profile after the recovery update, LManager replaces its old key with a new ECDSA P-256 identity. This is intentionally incompatible: any license previously signed by the old identity will fail verification against the new public key. After migration, export the profile's new PEM public key and update/pin it in the corresponding client application before testing new licenses.
+
+The `.lic` envelope, payload fields, keyId and signature algorithm remain v1; only the profile's key pair changes during this beta migration. See [FORMATO_RESPALDO.md](FORMATO_RESPALDO.md) for the portable backup contract.
