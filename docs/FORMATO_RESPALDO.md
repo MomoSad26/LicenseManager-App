@@ -96,3 +96,44 @@ Earlier beta builds generated non-exportable ECDSA keys directly in Android Keys
 - PBKDF2 and AES-GCM protect the portable copy, but a weak password can still be guessed offline. Use a long, unique passphrase.
 - The current UI limits imported backup files to 1 MiB.
 - This is a beta format. A future incompatible change must increment the backup version and retain explicit version handling.
+
+
+## Full backup: all registered applications
+
+LManager also supports a single full-backup file containing all registered application profiles and their signing identities. This is a separate envelope and payload format; existing individual identity backups (`LMANAGER-IDENTITY-BACKUP` v1) remain compatible and unchanged.
+
+### Full-backup envelope
+
+The file uses the same `.lmbak` extension and the same cryptographic protection:
+
+- Format: `LMANAGER-FULL-BACKUP`
+- Version: `1`
+- KDF: PBKDF2-HMAC-SHA256, 600,000 iterations
+- Encryption/authentication: AES-256-GCM
+- Random 16-byte salt and 12-byte nonce
+- Minimum password length: 12 characters
+- Maximum supported file size: 10 MiB
+- Maximum number of profiles: 500
+
+The authenticated additional data is:
+
+```text
+LMANAGER-FULL-BACKUP|1|PBKDF2WithHmacSHA256|600000|AES-256-GCM
+```
+
+### Encrypted payload
+
+The payload contains a `profiles` array. Each item stores the profile UUID, display name, package ID, key alias, creation timestamp, signing algorithm, private key PKCS#8 and public key X.509/SPKI. All profile metadata and key material remain inside the AES-GCM ciphertext.
+
+Before restoration, LManager decrypts and validates the complete list, checks unique profile IDs and metadata, and verifies every ECDSA P-256 private/public key pair. It then imports the identities and restores the profile rows. Existing rows with matching IDs are replaced; unrelated profiles already on the device are retained.
+
+### What is and is not included
+
+The full backup contains all registered application profiles and their signing identities. It does **not** include issued-license history, the master-password verifier, app preferences, or Android APK distribution-signing credentials. Those items remain local or require separate backup procedures.
+
+### User workflow
+
+- **Create full backup:** Applications → **Respaldo completo** → enter and confirm a separate password → share/save the single `.lmbak` file.
+- **Restore:** Applications → **Restaurar respaldo** → select the `.lmbak` file → enter its password. LManager detects whether the file contains one identity or a full set and restores accordingly.
+
+Keep at least two copies of the full backup outside the phone and store its password separately. Test restoration on a second device before relying on it as the only recovery copy.
