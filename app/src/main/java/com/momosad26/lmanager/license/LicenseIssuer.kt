@@ -3,6 +3,7 @@ package com.momosad26.lmanager.license
 import android.util.Base64
 import com.momosad26.lmanager.data.AppProfileEntity
 import com.momosad26.lmanager.data.IssuedLicenseEntity
+import com.momosad26.lmanager.security.RootAuthorityManager
 import com.momosad26.lmanager.security.SigningKeyManager
 import org.json.JSONObject
 import java.nio.charset.StandardCharsets
@@ -10,7 +11,7 @@ import java.util.UUID
 
 object LicenseIssuer {
     const val FORMAT = "LMANAGER-LICENSE"
-    const val FORMAT_VERSION = 1
+    const val FORMAT_VERSION = 2
     const val ALGORITHM = "ECDSA-P256-SHA256-DER"
 
     fun issue(
@@ -30,8 +31,9 @@ object LicenseIssuer {
         val now = System.currentTimeMillis() / 1000L
         val expiresAt = if (perpetual) null else now + requireNotNull(durationDays).toLong() * SECONDS_PER_DAY
         val licenseId = UUID.randomUUID().toString()
+        val authority = RootAuthorityManager(keyManager)
+        val issuerCertificate = authority.createIssuerCertificate(profile, now)
 
-        // The exact Base64URL payload bytes are the signed message.
         val payloadJson = JSONObject()
             .put("licenseId", licenseId)
             .put("productId", profile.id)
@@ -45,26 +47,24 @@ object LicenseIssuer {
             .put("durationDays", if (perpetual) JSONObject.NULL else durationDays)
             .toString()
 
-        val payloadBase64 = Base64.encodeToString(
-            payloadJson.toByteArray(StandardCharsets.UTF_8),
-            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
-        )
+        // The exact Base64URL payload text is the signed message.
+        val payloadBase64 = encode(payloadJson.toByteArray(StandardCharsets.UTF_8))
         val signature = keyManager.sign(
             profile.keyAlias,
             payloadBase64.toByteArray(StandardCharsets.UTF_8)
-        )
-        val signatureBase64 = Base64.encodeToString(
-            signature,
-            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
         )
 
         val licenseFile = JSONObject()
             .put("format", FORMAT)
             .put("version", FORMAT_VERSION)
             .put("algorithm", ALGORITHM)
-            .put("keyId", profile.id)
+            .put("keyId", issuerCertificate.issuerKeyId)
+            .put("publicKey", RootAuthorityManager.encode(issuerCertificate.issuerPublicKey))
+            .put("rootKeyId", issuerCertificate.rootKeyId)
+            .put("rootPublicKey", RootAuthorityManager.encode(issuerCertificate.rootPublicKey))
+            .put("issuerCertificate", issuerCertificate.certificate)
             .put("payload", payloadBase64)
-            .put("signature", signatureBase64)
+            .put("signature", encode(signature))
             .toString(2)
 
         return IssuedLicenseEntity(
@@ -78,6 +78,9 @@ object LicenseIssuer {
             licenseJson = licenseFile
         )
     }
+
+    private fun encode(bytes: ByteArray): String =
+        Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
 
     private const val SECONDS_PER_DAY = 86_400L
 }
