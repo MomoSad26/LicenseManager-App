@@ -4,7 +4,6 @@ import android.util.Base64
 import com.momosad26.lmanager.data.AppProfileEntity
 import java.nio.charset.StandardCharsets
 import java.security.KeyFactory
-import java.security.MessageDigest
 import java.security.Signature
 import java.security.interfaces.ECPrivateKey
 import java.security.interfaces.ECPublicKey
@@ -203,6 +202,10 @@ class FullBackupManager(private val keyManager: SigningKeyManager) {
     )
 
     companion object {
+        fun isFullBackup(bytes: ByteArray): Boolean = runCatching {
+            JSONObject(String(bytes, StandardCharsets.UTF_8)).optString("format") == FORMAT
+        }.getOrDefault(false)
+
         const val MIN_PASSWORD_LENGTH = 12
         const val BACKUP_FILE_EXTENSION = ".lmbak"
         private const val FORMAT = "LMANAGER-FULL-BACKUP"
