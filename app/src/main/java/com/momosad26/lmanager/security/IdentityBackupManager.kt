@@ -7,6 +7,9 @@ import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.interfaces.ECPrivateKey
 import java.security.interfaces.ECPublicKey
+import java.security.AlgorithmParameters
+import java.security.spec.ECGenParameterSpec
+import java.security.spec.ECParameterSpec
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
 import java.util.UUID
@@ -194,11 +197,9 @@ class IdentityBackupManager(private val keyManager: SigningKeyManager) {
         val publicKey = factory.generatePublic(X509EncodedKeySpec(publicBytes))
         val privateParams = (privateKey as? ECPrivateKey)?.params
         val publicParams = (publicKey as? ECPublicKey)?.params
-        require(
-            privateParams != null && publicParams != null &&
-                privateParams.order.bitLength() == 256 &&
-                publicParams.order.bitLength() == 256
-        ) { "El respaldo no contiene una identidad ECDSA P-256." }
+        require(isP256(privateParams) && isP256(publicParams)) {
+            "El respaldo no contiene una identidad ECDSA P-256."
+        }
         val challenge = "LManager .lmbak key-pair validation v1".toByteArray(StandardCharsets.UTF_8)
         val signed = java.security.Signature.getInstance(SigningKeyManager.SIGNATURE_ALGORITHM).run {
             initSign(privateKey)
@@ -211,6 +212,17 @@ class IdentityBackupManager(private val keyManager: SigningKeyManager) {
             verify(signed)
         }
         require(valid) { "La clave privada no corresponde a la clave pública del respaldo." }
+    }
+
+    private fun isP256(candidate: ECParameterSpec?): Boolean {
+        if (candidate == null) return false
+        val expectedParameters = AlgorithmParameters.getInstance("EC").apply {
+            init(ECGenParameterSpec(SigningKeyManager.EC_CURVE))
+        }.getParameterSpec(ECParameterSpec::class.java)
+        return candidate.curve == expectedParameters.curve &&
+            candidate.generator == expectedParameters.generator &&
+            candidate.order == expectedParameters.order &&
+            candidate.cofactor == expectedParameters.cofactor
     }
 
     private fun deriveKey(password: String, salt: ByteArray): SecretKeySpec {
