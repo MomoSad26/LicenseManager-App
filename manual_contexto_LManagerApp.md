@@ -26,6 +26,8 @@ La aplicación está diseñada para trabajar sin conexión una vez instalada y c
 - Licencias temporales por número de días o perpetuas.
 - Historial local de licencias emitidas.
 - Exportación de la clave pública de cada aplicación.
+- Almacenamiento local cifrado de claves privadas.
+- Creación, verificación y restauración de respaldos portátiles `.lmbak`.
 - Copia del contenido de una licencia y posibilidad de compartir el archivo.
 - Acceso inicial protegido por contraseña maestra local.
 
