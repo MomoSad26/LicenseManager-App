@@ -8,3 +8,7 @@ local.properties
 captures/
 .externalNativeBuild/
 .cxx/
+
+# Android release signing material (never commit keystores or signing files)
+*.jks
+*.keystore
