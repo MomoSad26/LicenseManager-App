@@ -574,7 +574,9 @@ private fun AppsScreen(
                     Text(" Añadir")
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    TextButton(onClick = onExportRootKey) { Text("Clave raíz pública") }
+                    TextButton(onClick = onExportRootKey) { Text("Exportar clave raíz pública") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     TextButton(onClick = onCreateFullBackup) { Text("Respaldo completo") }
                     TextButton(onClick = onRestoreBackup) { Text("Restaurar respaldo") }
                 }
@@ -822,7 +824,7 @@ private fun BackupPasswordDialog(
                         IdentityBackupAction.RESTORE ->
                             "LManager reconocerá si el archivo es un respaldo individual o completo. Si es completo, recuperará todas las aplicaciones y sus identidades; si es individual, recuperará solo ese perfil."
                         IdentityBackupAction.FULL_CREATE ->
-                            "Se incluirán todas las aplicaciones registradas y sus identidades criptográficas en un solo archivo cifrado. Usa una contraseña independiente de al menos 12 caracteres."
+                            "Se incluirán todas las aplicaciones, sus identidades de firma y la autoridad raíz permanente en un solo archivo cifrado. Este respaldo es el que debes conservar para reinstalar LManager sin perder la confianza de tus aplicaciones cliente. Usa una contraseña independiente de al menos 12 caracteres."
                     }
                 )
                 OutlinedTextField(
