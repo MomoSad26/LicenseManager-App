@@ -27,7 +27,8 @@ La aplicación está diseñada para trabajar sin conexión una vez instalada y c
 - Historial local de licencias emitidas.
 - Exportación de la clave pública de cada aplicación.
 - Almacenamiento local cifrado de claves privadas.
-- Creación, verificación y restauración de respaldos portátiles `.lmbak`.
+- Creación, verificación y restauración de respaldos portátiles `.lmbak` individuales.
+- Respaldo completo cifrado de todos los perfiles de aplicación y sus identidades criptográficas en un único `.lmbak`.
 - Copia del contenido de una licencia y posibilidad de compartir el archivo.
 - Acceso inicial protegido por contraseña maestra local.
 
@@ -181,7 +182,7 @@ El Package ID se comprueba mediante una expresión regular básica. Al registrar
 4. La clave privada se guarda cifrada con AES-GCM en el directorio interno no respaldado por Android; la clave AES local reside en Android Keystore.
 5. Se guarda el perfil en Room.
 
-Cada perfil tiene una clave de firma distinta. La aplicación permite exportar la clave pública en PEM y crear un archivo `.lmbak` cifrado con contraseña independiente. La clave privada nunca se guarda en claro en el almacenamiento de la aplicación.
+Cada perfil tiene una clave de firma distinta. La aplicación permite exportar la clave pública en PEM, crear un archivo `.lmbak` individual por aplicación y crear un respaldo completo de todos los perfiles en un único archivo. Ambos tipos de respaldo usan una contraseña independiente. La clave privada nunca se guarda en claro en el almacenamiento de la aplicación.
 
 ### 5.3 Emitir
 
@@ -284,9 +285,12 @@ Cada perfil tiene su propio alias y par de claves. No reutilizar una única clav
 
 La continuidad de una identidad depende de conservar un archivo `.lmbak` válido y su contraseña.
 
-- **Crear respaldo:** desde la tarjeta de cada aplicación, se elige **Crear respaldo**, se define una contraseña independiente de al menos 12 caracteres y LManager genera/ comparte el archivo `.lmbak`.
+- **Crear respaldo individual:** desde la tarjeta de cada aplicación, se elige **Crear respaldo**, se define una contraseña independiente de al menos 12 caracteres y LManager genera/ comparte el archivo `.lmbak`.
+- **Respaldo completo:** en el encabezado de Aplicaciones, el botón **Respaldo completo** crea un único `.lmbak` cifrado con todos los perfiles y sus identidades ECDSA originales. Se solicita y confirma una contraseña independiente de al menos 12 caracteres.
 - **Verificar respaldo:** desde la misma tarjeta, se elige **Verificar respaldo**, se selecciona el archivo y se introduce su contraseña. Se verifica el formato, el descifrado autenticado, los metadatos y que la clave privada firme correctamente frente a la clave pública incluida. También se compara la clave pública con la identidad local cuando está disponible.
-- **Restaurar respaldo:** el botón **Restaurar respaldo** permite seleccionar un archivo `.lmbak`; la aplicación recupera el perfil y la identidad. Si ya existe el mismo ID de perfil, la restauración reemplaza su identidad local.
+- **Restaurar respaldo:** el botón **Restaurar respaldo** permite seleccionar un `.lmbak`. LManager detecta si es un respaldo individual v1 o un respaldo completo. El individual restaura un perfil; el completo restaura todos los perfiles e identidades incluidos. Los perfiles con el mismo ID se reemplazan; los perfiles locales que no estén en el archivo se conservan.
+- El respaldo completo usa el formato independiente `LMANAGER-FULL-BACKUP` v1, PBKDF2-HMAC-SHA256 (600.000 iteraciones) y AES-256-GCM. El límite de lectura es 10 MiB y admite hasta 500 perfiles.
+- El respaldo completo **no incluye el historial de licencias emitidas**, la contraseña maestra, preferencias ni credenciales de firma del APK. El respaldo individual tampoco incluye historial.
 - El archivo usa PBKDF2-HMAC-SHA256 con 600.000 iteraciones para derivar una clave AES-256 y AES-256-GCM para cifrar/autenticar el contenido.
 - El perfil, el identificador, el Package ID, el alias y ambas claves permanecen dentro del texto cifrado. El archivo no contiene la contraseña.
 - LManager no almacena ni puede recuperar la contraseña del respaldo. Se recomienda guardar el archivo y la contraseña en ubicaciones separadas y tener dos copias seguras del archivo.
@@ -466,7 +470,9 @@ Los artefactos de GitHub Actions son temporales y caducan según el período de 
 - [x] Clave ECDSA P-256 independiente por perfil.
 - [x] Almacenamiento local cifrado de claves privadas.
 - [x] Exportación de clave pública PEM.
-- [x] Crear, verificar y restaurar respaldos cifrados `.lmbak`.
+- [x] Crear, verificar y restaurar respaldos cifrados `.lmbak` individuales.
+- [x] Crear un respaldo completo cifrado con todas las aplicaciones e identidades.
+- [x] Restaurar desde la opción común de restauración, detectando automáticamente respaldo individual o completo.
 - [x] Emisión de licencias temporales.
 - [x] Emisión de licencias perpetuas.
 - [x] Vinculación de licencia a un código de dispositivo introducido por el operador.
@@ -484,7 +490,8 @@ Los artefactos de GitHub Actions son temporales y caducan según el período de 
 - [ ] Probar emisión temporal, perpetua, fechas y errores de entrada.
 - [ ] Integrar el verificador v1 en una aplicación cliente de prueba.
 - [ ] Probar una licencia real de extremo a extremo con Peter Services antes de declarar compatibilidad.
-- [ ] Probar crear, verificar, restaurar y compartir archivos `.lmbak` en un dispositivo Android físico.
+- [ ] Probar crear, verificar, restaurar y compartir archivos `.lmbak` individuales y completos en un dispositivo Android físico.
+- [ ] Probar restauración del respaldo completo después de desinstalar/borrar datos y en un segundo teléfono; comprobar que cada Key ID y clave pública coincidan con los originales.
 - [ ] Probar restauración después de desinstalar/borrar datos y en un segundo teléfono.
 - [ ] Crear flujo de bloqueo al volver del segundo plano e inactividad.
 - [ ] Definir recuperación segura de acceso cuando se olvida la contraseña maestra.
@@ -513,7 +520,7 @@ Los artefactos de GitHub Actions son temporales y caducan según el período de 
 6. **Identidades de licencia recuperables mediante respaldo cifrado.** La clave privada ECDSA de cada perfil se genera para poder respaldarse: se cifra localmente con AES-GCM y una clave AES protegida por Android Keystore. La clave privada no se exporta en claro; el archivo `.lmbak` la protege con contraseña independiente. Esta arquitectura no ofrece la misma garantía de no exportabilidad que una clave ECDSA generada directamente dentro del hardware seguro.
 7. **Formato actual: LMANAGER-LICENSE v1 / ECDSA P-256 / SHA256withECDSA.** No cambiarlo de manera silenciosa.
 8. **Activación offline.** El archivo se firma en el teléfono y puede verificarse localmente en la aplicación cliente cuando esta tenga la clave pública correspondiente.
-9. **La recuperación depende de `.lmbak`.** Para conservar una identidad de firma, crear y comprobar un respaldo por perfil y guardar su contraseña en un lugar seguro. Una clave antigua no exportable que ya se haya perdido no puede reconstruirse desde la clave pública ni desde el keystore de firma Android.
+9. **La recuperación depende de `.lmbak`.** Se puede crear un respaldo individual por perfil o un respaldo completo con todas las aplicaciones e identidades. Guardar los archivos fuera del teléfono y sus contraseñas por separado. Una clave antigua no exportable que ya se haya perdido no puede reconstruirse desde la clave pública ni desde el keystore de firma Android.
 10. **No declarar una compilación como prueba funcional.** Después de cada cambio importante, verificar CI y probar en un dispositivo real cuando el flujo dependa de Android.
 
 ---
