@@ -4,10 +4,13 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -65,6 +68,8 @@ import com.momosad26.lmanager.data.IssuedLicenseEntity
 import com.momosad26.lmanager.data.LicenseDatabase
 import com.momosad26.lmanager.license.LicenseIssuer
 import com.momosad26.lmanager.security.SigningKeyManager
+import com.momosad26.lmanager.security.IdentityBackupManager
+import com.momosad26.lmanager.security.BackupVerification
 import com.momosad26.lmanager.security.LocalPasswordStore
 import java.io.File
 import java.text.SimpleDateFormat
@@ -81,7 +86,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
-                LManagerRoot(LicenseDatabase.get(applicationContext), SigningKeyManager())
+                LManagerRoot(LicenseDatabase.get(applicationContext), SigningKeyManager(applicationContext))
             }
         }
     }
@@ -204,6 +209,20 @@ private enum class LManagerTab(val label: String) {
     APPS("Aplicaciones"), ISSUE("Emitir"), HISTORY("Historial")
 }
 
+private enum class IdentityBackupAction { CREATE, VERIFY, RESTORE }
+
+private data class BackupDialogRequest(
+    val action: IdentityBackupAction,
+    val profile: AppProfileEntity? = null,
+    val uri: Uri? = null
+)
+
+private sealed interface BackupOperationResult {
+    data class Created(val profileName: String, val file: File) : BackupOperationResult
+    data class Verified(val verification: BackupVerification) : BackupOperationResult
+    data class Restored(val profile: AppProfileEntity) : BackupOperationResult
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager) {
@@ -214,6 +233,20 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
     var selectedProfileId by remember { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableStateOf(LManagerTab.APPS) }
     var showCreateDialog by remember { mutableStateOf(false) }
+    var backupDialogRequest by remember { mutableStateOf<BackupDialogRequest?>(null) }
+    var backupPassword by remember { mutableStateOf("") }
+    var backupPasswordConfirmation by remember { mutableStateOf("") }
+    var pendingPickerAction by remember { mutableStateOf(IdentityBackupAction.RESTORE) }
+    var pendingPickerProfile by remember { mutableStateOf<AppProfileEntity?>(null) }
+    val backupFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            backupDialogRequest = BackupDialogRequest(pendingPickerAction, pendingPickerProfile, uri)
+            backupPassword = ""
+            backupPasswordConfirmation = ""
+        }
+    }
     var customerName by remember { mutableStateOf("") }
     var deviceCode by remember { mutableStateOf("") }
     var durationText by remember { mutableStateOf("365") }
@@ -282,6 +315,21 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                         runCatching { keyManager.exportPublicKeyPem(profile.keyAlias) }
                             .onSuccess { shareText(context, "Clave pública de ${profile.name}", it) }
                             .onFailure { notice = it.message ?: "No se pudo exportar la clave pública." }
+                    },
+                    onCreateBackup = { profile ->
+                        backupDialogRequest = BackupDialogRequest(IdentityBackupAction.CREATE, profile)
+                        backupPassword = ""
+                        backupPasswordConfirmation = ""
+                    },
+                    onVerifyBackup = { profile ->
+                        pendingPickerAction = IdentityBackupAction.VERIFY
+                        pendingPickerProfile = profile
+                        backupFilePicker.launch(arrayOf("*/*"))
+                    },
+                    onRestoreBackup = {
+                        pendingPickerAction = IdentityBackupAction.RESTORE
+                        pendingPickerProfile = null
+                        backupFilePicker.launch(arrayOf("*/*"))
                     }
                 )
                 LManagerTab.ISSUE -> IssueScreen(
@@ -379,6 +427,96 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
             }
         )
     }
+
+    backupDialogRequest?.let { request ->
+        BackupPasswordDialog(
+            request = request,
+            password = backupPassword,
+            confirmation = backupPasswordConfirmation,
+            onPasswordChange = { backupPassword = it },
+            onConfirmationChange = { backupPasswordConfirmation = it },
+            onDismiss = {
+                backupDialogRequest = null
+                backupPassword = ""
+                backupPasswordConfirmation = ""
+            },
+            onConfirm = {
+                val selectedRequest = request
+                val passwordValue = backupPassword
+                backupDialogRequest = null
+                backupPassword = ""
+                backupPasswordConfirmation = ""
+                busy = true
+                scope.launch {
+                    val result = runCatching {
+                        withContext(Dispatchers.IO) {
+                            val backupManager = IdentityBackupManager(keyManager)
+                            when (selectedRequest.action) {
+                                IdentityBackupAction.CREATE -> {
+                                    val profile = requireNotNull(selectedRequest.profile)
+                                    val backupBytes = backupManager.createBackup(profile, passwordValue)
+                                    val directory = File(context.cacheDir, "backups").apply { mkdirs() }
+                                    val safeName = profile.name
+                                        .replace(Regex("[^A-Za-z0-9_-]"), "_")
+                                        .take(40)
+                                        .ifBlank { "app" }
+                                    val file = File(
+                                        directory,
+                                        "LManager-$safeName-${System.currentTimeMillis()}.lmbak"
+                                    )
+                                    file.writeBytes(backupBytes)
+                                    BackupOperationResult.Created(profile.name, file)
+                                }
+                                IdentityBackupAction.VERIFY -> {
+                                    val uri = requireNotNull(selectedRequest.uri)
+                                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                                        ?: error("No se pudo leer el archivo seleccionado.")
+                                    val verification = backupManager.verifyBackup(
+                                        bytes,
+                                        passwordValue,
+                                        selectedRequest.profile
+                                    )
+                                    BackupOperationResult.Verified(verification)
+                                }
+                                IdentityBackupAction.RESTORE -> {
+                                    val uri = requireNotNull(selectedRequest.uri)
+                                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                                        ?: error("No se pudo leer el archivo seleccionado.")
+                                    val restoredProfile = backupManager.restoreBackup(bytes, passwordValue)
+                                    dao.restoreApp(restoredProfile)
+                                    BackupOperationResult.Restored(restoredProfile)
+                                }
+                            }
+                        }
+                    }
+                    result.onSuccess { operation ->
+                        when (operation) {
+                            is BackupOperationResult.Created -> {
+                                shareIdentityBackup(context, operation.file)
+                                notice = "Respaldo cifrado creado para ${operation.profileName}."
+                            }
+                            is BackupOperationResult.Verified -> {
+                                val detail = if (operation.verification.keyMatchesCurrentProfile) {
+                                    "La clave coincide con la identidad instalada."
+                                } else {
+                                    "El archivo es válido, pero usa una clave distinta de la identidad local."
+                                }
+                                notice = "Respaldo verificado: ${operation.verification.profileName}. $detail"
+                            }
+                            is BackupOperationResult.Restored -> {
+                                selectedProfileId = operation.profile.id
+                                selectedTab = LManagerTab.APPS
+                                notice = "Identidad restaurada para ${operation.profile.name}. Ya puedes emitir con la clave recuperada."
+                            }
+                        }
+                    }.onFailure {
+                        notice = it.message ?: "No se pudo completar la operación de respaldo."
+                    }
+                    busy = false
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -386,7 +524,10 @@ private fun AppsScreen(
     profiles: List<AppProfileEntity>,
     onAdd: () -> Unit,
     onSelect: (AppProfileEntity) -> Unit,
-    onExportKey: (AppProfileEntity) -> Unit
+    onExportKey: (AppProfileEntity) -> Unit,
+    onCreateBackup: (AppProfileEntity) -> Unit,
+    onVerifyBackup: (AppProfileEntity) -> Unit,
+    onRestoreBackup: () -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
@@ -395,9 +536,12 @@ private fun AppsScreen(
                 Text("Tus aplicaciones", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text("${profiles.size} registradas", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Button(onClick = onAdd) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Text(" Añadir")
+            Column(horizontalAlignment = Alignment.End) {
+                Button(onClick = onAdd) {
+                    Icon(Icons.Default.Add, contentDescription = null)
+                    Text(" Añadir")
+                }
+                TextButton(onClick = onRestoreBackup) { Text("Restaurar respaldo") }
             }
         }
         if (profiles.isEmpty()) {
@@ -429,13 +573,21 @@ private fun AppsScreen(
                                     Text(" Clave pública")
                                 }
                             }
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(onClick = { onCreateBackup(profile) }) {
+                                    Text("Crear respaldo")
+                                }
+                                TextButton(onClick = { onVerifyBackup(profile) }) {
+                                    Text("Verificar respaldo")
+                                }
+                            }
                         }
                     }
                 }
             }
         }
         Text(
-            "La clave privada de cada aplicación permanece en Android Keystore. LManager solo exporta la clave pública.",
+            "La clave privada se almacena cifrada en este teléfono. Crea y conserva un archivo .lmbak para poder restaurarla después de reinstalar LManager o cambiar de dispositivo.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -576,7 +728,7 @@ private fun CreateAppDialog(onDismiss: () -> Unit, onCreate: (String, String) ->
                     label = { Text("Package ID (ej. com.empresa.app)") }, singleLine = true)
                 if (error != null) Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
                 Text(
-                    "Importante: si desinstalas LManager o pierdes/restableces este teléfono, Android puede eliminar la clave privada y no podrás emitir nuevas licencias con esa identidad.",
+                    "Después de crear la aplicación, genera un respaldo .lmbak y guárdalo fuera del teléfono. Sin ese archivo y su contraseña no podrás recuperar la identidad tras reinstalar LManager.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error
                 )
             }
@@ -592,6 +744,96 @@ private fun CreateAppDialog(onDismiss: () -> Unit, onCreate: (String, String) ->
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
     )
+}
+
+
+@Composable
+private fun BackupPasswordDialog(
+    request: BackupDialogRequest,
+    password: String,
+    confirmation: String,
+    onPasswordChange: (String) -> Unit,
+    onConfirmationChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val isCreate = request.action == IdentityBackupAction.CREATE
+    val title = when (request.action) {
+        IdentityBackupAction.CREATE -> "Crear respaldo cifrado"
+        IdentityBackupAction.VERIFY -> "Verificar respaldo"
+        IdentityBackupAction.RESTORE -> "Restaurar identidad"
+    }
+    val canContinue = password.length >= IdentityBackupManager.MIN_PASSWORD_LENGTH &&
+        (!isCreate || password == confirmation)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    when (request.action) {
+                        IdentityBackupAction.CREATE ->
+                            "Crea una contraseña independiente de al menos 12 caracteres. La necesitarás para verificar o restaurar este archivo."
+                        IdentityBackupAction.VERIFY ->
+                            "Introduce la contraseña usada al crear el archivo .lmbak. Se comprobarán su integridad, la pareja de claves y la aplicación a la que pertenece."
+                        IdentityBackupAction.RESTORE ->
+                            "La identidad y el perfil de aplicación se recuperarán desde el archivo .lmbak. Si ya existe un perfil con el mismo ID, se reemplazará su identidad de firma."
+                    }
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = onPasswordChange,
+                    label = { Text("Contraseña del respaldo") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (isCreate) {
+                    OutlinedTextField(
+                        value = confirmation,
+                        onValueChange = onConfirmationChange,
+                        label = { Text("Repetir contraseña") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (isCreate) {
+                    Text(
+                        "LManager no puede recuperar esta contraseña. Guarda el archivo y la contraseña en lugares seguros y separados.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onConfirm, enabled = canContinue) {
+                Text(
+                    when (request.action) {
+                        IdentityBackupAction.CREATE -> "Crear y compartir"
+                        IdentityBackupAction.VERIFY -> "Verificar"
+                        IdentityBackupAction.RESTORE -> "Restaurar"
+                    }
+                )
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+private fun shareIdentityBackup(context: Context, file: File) {
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "application/octet-stream"
+        putExtra(Intent.EXTRA_SUBJECT, "Respaldo de identidad LManager")
+        putExtra(Intent.EXTRA_STREAM, uri)
+        clipData = ClipData.newUri(context.contentResolver, "Respaldo LManager", uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(intent, "Guardar respaldo .lmbak"))
 }
 
 @Composable
