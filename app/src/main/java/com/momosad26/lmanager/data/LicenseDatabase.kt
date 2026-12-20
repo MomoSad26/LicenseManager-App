@@ -45,6 +45,9 @@ interface LicenseDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertApp(profile: AppProfileEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun restoreApp(profile: AppProfileEntity)
+
     @Query("SELECT * FROM issued_licenses WHERE appId = :appId ORDER BY issuedAt DESC")
     fun observeLicensesForApp(appId: String): Flow<List<IssuedLicenseEntity>>
 
