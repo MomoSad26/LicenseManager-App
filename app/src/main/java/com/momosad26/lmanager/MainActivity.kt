@@ -1,0 +1,645 @@
+package com.momosad26.lmanager
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import com.momosad26.lmanager.data.AppProfileEntity
+import com.momosad26.lmanager.data.IssuedLicenseEntity
+import com.momosad26.lmanager.data.LicenseDatabase
+import com.momosad26.lmanager.license.LicenseIssuer
+import com.momosad26.lmanager.security.SigningKeyManager
+import com.momosad26.lmanager.security.LocalPasswordStore
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            MaterialTheme {
+                LManagerRoot(LicenseDatabase.get(applicationContext), SigningKeyManager())
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun LManagerRoot(database: LicenseDatabase, keyManager: SigningKeyManager) {
+    val context = LocalContext.current
+    val store = remember { LocalPasswordStore(context) }
+    val scope = rememberCoroutineScope()
+    var configured by remember { mutableStateOf(store.isConfigured()) }
+    var unlocked by remember { mutableStateOf(false) }
+    var password by remember { mutableStateOf("") }
+    var confirmation by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    if (configured && unlocked) {
+        LManagerApp(database, keyManager)
+    } else {
+        val setupMode = !configured
+        Column(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Icon(Icons.Default.Key, contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.height(12.dp))
+            Text(
+                if (setupMode) "Protege LManager" else "Desbloquear LManager",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                if (setupMode) "Crea una contraseña maestra para acceder a tu emisor de licencias."
+                else "Introduce tu contraseña maestra para continuar.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(18.dp))
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it; error = null },
+                label = { Text("Contraseña maestra") },
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (setupMode) {
+                OutlinedTextField(
+                    value = confirmation,
+                    onValueChange = { confirmation = it; error = null },
+                    label = { Text("Repetir contraseña") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            if (error != null) {
+                Text(error.orEmpty(), color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(top = 8.dp))
+            }
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = {
+                    when {
+                        password.isBlank() -> error = "Escribe la contraseña."
+                        setupMode && password.length < LocalPasswordStore.MIN_PASSWORD_LENGTH ->
+                            error = "Usa al menos 10 caracteres."
+                        setupMode && password != confirmation ->
+                            error = "Las contraseñas no coinciden."
+                        else -> {
+                            busy = true
+                            scope.launch {
+                                val result = runCatching {
+                                    withContext(Dispatchers.Default) {
+                                        if (setupMode) {
+                                            store.savePassword(password)
+                                            true
+                                        } else {
+                                            store.verifyPassword(password)
+                                        }
+                                    }
+                                }.getOrDefault(false)
+                                if (result) {
+                                    configured = true
+                                    unlocked = true
+                                    password = ""
+                                    confirmation = ""
+                                } else {
+                                    error = if (setupMode) "No se pudo guardar la contraseña."
+                                    else "La contraseña no es correcta."
+                                }
+                                busy = false
+                            }
+                        }
+                    }
+                },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (busy) "Comprobando..." else if (setupMode) "Crear contraseña" else "Desbloquear")
+            }
+            if (setupMode) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "Guárdala en un lugar seguro. Esta primera versión no incluye recuperación de contraseña; borrar los datos de LManager también puede eliminar las claves de firma.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+    }
+}
+
+private enum class LManagerTab(val label: String) {
+    APPS("Aplicaciones"), ISSUE("Emitir"), HISTORY("Historial")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val dao = database.licenseDao()
+    val profiles by dao.observeApps().collectAsState(initial = emptyList())
+    var selectedProfileId by remember { mutableStateOf<String?>(null) }
+    var selectedTab by remember { mutableStateOf(LManagerTab.APPS) }
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var customerName by remember { mutableStateOf("") }
+    var deviceCode by remember { mutableStateOf("") }
+    var durationText by remember { mutableStateOf("365") }
+    var perpetual by remember { mutableStateOf(false) }
+    var generatedLicense by remember { mutableStateOf<IssuedLicenseEntity?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(profiles) {
+        if (selectedProfileId == null || profiles.none { it.id == selectedProfileId }) {
+            selectedProfileId = profiles.firstOrNull()?.id
+        }
+    }
+
+    val selectedProfile = profiles.firstOrNull { it.id == selectedProfileId }
+    val licenses by remember(selectedProfileId) {
+        selectedProfileId?.let { dao.observeLicensesForApp(it) }
+            ?: flowOf<List<IssuedLicenseEntity>>(emptyList())
+    }.collectAsState(initial = emptyList())
+
+    Scaffold(
+        topBar = {
+            TopAppBar(title = {
+                Column {
+                    Text("LManager", fontWeight = FontWeight.Bold)
+                    Text("Centro de licencias", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            })
+        },
+        bottomBar = {
+            NavigationBar {
+                LManagerTab.entries.forEach { tab ->
+                    NavigationBarItem(
+                        selected = selectedTab == tab,
+                        onClick = { selectedTab = tab; notice = null },
+                        icon = {
+                            Icon(
+                                when (tab) {
+                                    LManagerTab.APPS -> Icons.Default.Apps
+                                    LManagerTab.ISSUE -> Icons.Default.Add
+                                    LManagerTab.HISTORY -> Icons.Default.History
+                                },
+                                contentDescription = tab.label
+                            )
+                        },
+                        label = { Text(tab.label) }
+                    )
+                }
+            }
+        }
+    ) { insets ->
+        Column(
+            modifier = Modifier.fillMaxSize().padding(insets).padding(horizontal = 16.dp)
+        ) {
+            if (notice != null) {
+                Text(notice.orEmpty(), color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(vertical = 8.dp))
+            }
+            when (selectedTab) {
+                LManagerTab.APPS -> AppsScreen(
+                    profiles = profiles,
+                    onAdd = { showCreateDialog = true },
+                    onSelect = { selectedProfileId = it.id },
+                    onExportKey = { profile ->
+                        runCatching { keyManager.exportPublicKeyPem(profile.keyAlias) }
+                            .onSuccess { shareText(context, "Clave pública de ${profile.name}", it) }
+                            .onFailure { notice = it.message ?: "No se pudo exportar la clave pública." }
+                    }
+                )
+                LManagerTab.ISSUE -> IssueScreen(
+                    profiles = profiles,
+                    selectedProfileId = selectedProfileId,
+                    onSelectProfile = { selectedProfileId = it },
+                    customerName = customerName,
+                    onCustomerChange = { customerName = it },
+                    deviceCode = deviceCode,
+                    onDeviceChange = { deviceCode = it },
+                    durationText = durationText,
+                    onDurationChange = { durationText = it.filter(Char::isDigit).take(6) },
+                    perpetual = perpetual,
+                    onPerpetualChange = { perpetual = it },
+                    generatedLicense = generatedLicense,
+                    busy = busy,
+                    onGenerate = {
+                        val profile = selectedProfile
+                        val days = durationText.toIntOrNull()
+                        when {
+                            profile == null -> notice = "Primero registra una aplicación."
+                            customerName.isBlank() || deviceCode.isBlank() ->
+                                notice = "Completa el cliente y el código del dispositivo."
+                            !perpetual && (days == null || days <= 0) ->
+                                notice = "Introduce una duración válida en días."
+                            else -> {
+                                busy = true
+                                notice = null
+                                scope.launch {
+                                    runCatching {
+                                        withContext(Dispatchers.IO) {
+                                            LicenseIssuer.issue(
+                                                profile, customerName, deviceCode, days,
+                                                perpetual, keyManager
+                                            ).also { dao.insertLicense(it) }
+                                        }
+                                    }.onSuccess {
+                                        generatedLicense = it
+                                        notice = "Licencia firmada y guardada en el historial."
+                                    }.onFailure {
+                                        notice = it.message ?: "No se pudo generar la licencia."
+                                    }
+                                    busy = false
+                                }
+                            }
+                        }
+                    },
+                    onCopy = { license ->
+                        copyText(context, "LManager license", license.licenseJson)
+                        notice = "Archivo de licencia copiado."
+                    },
+                    onShare = { shareLicenseFile(context, it) }
+                )
+                LManagerTab.HISTORY -> HistoryScreen(
+                    profiles = profiles,
+                    selectedProfileId = selectedProfileId,
+                    onSelectProfile = { selectedProfileId = it },
+                    licenses = licenses,
+                    onShare = { shareLicenseFile(context, it) },
+                    onCopy = {
+                        copyText(context, "LManager license", it.licenseJson)
+                        notice = "Licencia copiada."
+                    }
+                )
+            }
+        }
+    }
+
+    if (showCreateDialog) {
+        CreateAppDialog(
+            onDismiss = { showCreateDialog = false },
+            onCreate = { name, packageId ->
+                showCreateDialog = false
+                busy = true
+                scope.launch {
+                    runCatching {
+                        withContext(Dispatchers.IO) {
+                            val id = UUID.randomUUID().toString()
+                            val alias = "lmanager_sign_${id.replace("-", "")}"
+                            keyManager.createSigningKey(alias)
+                            AppProfileEntity(
+                                id, name.trim(), packageId.trim(), alias,
+                                System.currentTimeMillis() / 1000L
+                            ).also { dao.insertApp(it) }
+                        }
+                    }.onSuccess {
+                        selectedProfileId = it.id
+                        selectedTab = LManagerTab.APPS
+                        notice = "Aplicación registrada y clave de firma creada."
+                    }.onFailure {
+                        notice = it.message ?: "No se pudo registrar la aplicación."
+                    }
+                    busy = false
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun AppsScreen(
+    profiles: List<AppProfileEntity>,
+    onAdd: () -> Unit,
+    onSelect: (AppProfileEntity) -> Unit,
+    onExportKey: (AppProfileEntity) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically) {
+            Column {
+                Text("Tus aplicaciones", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("${profiles.size} registradas", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Button(onClick = onAdd) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Text(" Añadir")
+            }
+        }
+        if (profiles.isEmpty()) {
+            EmptyState("Comienza creando tu primera aplicación",
+                "Cada aplicación tendrá una clave de firma independiente y su historial.")
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(profiles, key = { it.id }) { profile ->
+                    Card(Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Apps, contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary)
+                                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                    Text(profile.name, fontWeight = FontWeight.SemiBold,
+                                        style = MaterialTheme.typography.titleMedium)
+                                    Text(profile.packageId, style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Icon(Icons.Default.Verified, contentDescription = "Clave creada",
+                                    tint = MaterialTheme.colorScheme.primary)
+                            }
+                            HorizontalDivider()
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(onClick = { onSelect(profile) }) { Text("Seleccionar") }
+                                TextButton(onClick = { onExportKey(profile) }) {
+                                    Icon(Icons.Default.Key, contentDescription = null)
+                                    Text(" Clave pública")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Text(
+            "La clave privada de cada aplicación permanece en Android Keystore. LManager solo exporta la clave pública.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun IssueScreen(
+    profiles: List<AppProfileEntity>,
+    selectedProfileId: String?,
+    onSelectProfile: (String) -> Unit,
+    customerName: String,
+    onCustomerChange: (String) -> Unit,
+    deviceCode: String,
+    onDeviceChange: (String) -> Unit,
+    durationText: String,
+    onDurationChange: (String) -> Unit,
+    perpetual: Boolean,
+    onPerpetualChange: (Boolean) -> Unit,
+    generatedLicense: IssuedLicenseEntity?,
+    busy: Boolean,
+    onGenerate: () -> Unit,
+    onCopy: (IssuedLicenseEntity) -> Unit,
+    onShare: (IssuedLicenseEntity) -> Unit
+) {
+    Column(Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Emitir licencia", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        if (profiles.isEmpty()) {
+            EmptyState("Todavía no hay aplicaciones",
+                "Ve a Aplicaciones y registra el primer producto.")
+        } else {
+            Text("Aplicación destino", style = MaterialTheme.typography.labelLarge)
+            profiles.forEach { profile ->
+                FilterChip(
+                    selected = selectedProfileId == profile.id,
+                    onClick = { onSelectProfile(profile.id) },
+                    label = { Text(profile.name) }
+                )
+            }
+            OutlinedTextField(customerName, onCustomerChange, label = { Text("Nombre del cliente") },
+                modifier = Modifier.fillMaxWidth(), singleLine = true)
+            OutlinedTextField(deviceCode, onDeviceChange, label = { Text("Código del dispositivo") },
+                modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Licencia perpetua", fontWeight = FontWeight.Medium)
+                    Text("Sin fecha de vencimiento", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = perpetual, onCheckedChange = onPerpetualChange)
+            }
+            if (!perpetual) {
+                OutlinedTextField(durationText, onDurationChange, label = { Text("Duración en días") },
+                    modifier = Modifier.fillMaxWidth(), singleLine = true)
+            }
+            Button(onClick = onGenerate, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Verified, contentDescription = null)
+                Text(if (busy) " Procesando..." else " Firmar y generar archivo .lic")
+            }
+            generatedLicense?.let { license ->
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Licencia generada", fontWeight = FontWeight.Bold)
+                        Text("ID: ${license.licenseId}", style = MaterialTheme.typography.bodySmall)
+                        Text(if (license.isPerpetual) "Perpetua" else "Vence: ${formatDate(license.expiresAt)}")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { onShare(license) }) { Text("Compartir .lic") }
+                            TextButton(onClick = { onCopy(license) }) { Text("Copiar") }
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun HistoryScreen(
+    profiles: List<AppProfileEntity>,
+    selectedProfileId: String?,
+    onSelectProfile: (String) -> Unit,
+    licenses: List<IssuedLicenseEntity>,
+    onShare: (IssuedLicenseEntity) -> Unit,
+    onCopy: (IssuedLicenseEntity) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Historial de licencias", style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold)
+        if (profiles.isEmpty()) {
+            EmptyState("Sin aplicaciones", "Registra una aplicación para comenzar a emitir licencias.")
+        } else {
+            profiles.forEach { profile ->
+                FilterChip(selected = selectedProfileId == profile.id,
+                    onClick = { onSelectProfile(profile.id) }, label = { Text(profile.name) })
+            }
+            if (licenses.isEmpty()) {
+                EmptyState("Todavía no hay licencias",
+                    "Las licencias emitidas para esta aplicación aparecerán aquí.")
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(licenses, key = { it.licenseId }) { license ->
+                        Card(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Text(license.customerName, fontWeight = FontWeight.SemiBold)
+                                Text("Dispositivo: ${license.deviceCode}", style = MaterialTheme.typography.bodySmall)
+                                Text("Emitida: ${formatDate(license.issuedAt)}", style = MaterialTheme.typography.bodySmall)
+                                Text(if (license.isPerpetual) "Perpetua" else "Vence: ${formatDate(license.expiresAt)}",
+                                    style = MaterialTheme.typography.bodySmall)
+                                Row {
+                                    TextButton(onClick = { onShare(license) }) { Text("Compartir") }
+                                    TextButton(onClick = { onCopy(license) }) { Text("Copiar") }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreateAppDialog(onDismiss: () -> Unit, onCreate: (String, String) -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var packageId by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Registrar aplicación") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Se creará una clave de firma exclusiva para esta aplicación.")
+                OutlinedTextField(name, { name = it; error = null },
+                    label = { Text("Nombre (ej. Peter Services)") }, singleLine = true)
+                OutlinedTextField(packageId, { packageId = it; error = null },
+                    label = { Text("Package ID (ej. com.empresa.app)") }, singleLine = true)
+                if (error != null) Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
+                Text(
+                    "Importante: si desinstalas LManager o pierdes/restableces este teléfono, Android puede eliminar la clave privada y no podrás emitir nuevas licencias con esa identidad.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error
+                )
+            }
+        },
+        confirmButton = {
+            Button(onClick = {
+                when {
+                    name.isBlank() -> error = "Escribe el nombre de la aplicación."
+                    !PACKAGE_ID.matches(packageId.trim()) -> error = "El Package ID no tiene un formato válido."
+                    else -> onCreate(name, packageId)
+                }
+            }) { Text("Crear") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } }
+    )
+}
+
+@Composable
+private fun EmptyState(title: String, body: String) {
+    Card(Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, fontWeight = FontWeight.SemiBold)
+            Text(body, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+private fun copyText(context: Context, label: String, text: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+    Toast.makeText(context, "Copiado al portapapeles", Toast.LENGTH_SHORT).show()
+}
+
+private fun shareText(context: Context, title: String, text: String) {
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, title)
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    context.startActivity(Intent.createChooser(intent, title))
+}
+
+private fun shareLicenseFile(context: Context, license: IssuedLicenseEntity) {
+    runCatching {
+        val directory = File(context.cacheDir, "licenses").apply { mkdirs() }
+        val file = File(directory, "LManager-${license.licenseId}.lic")
+        file.writeText(license.licenseJson, Charsets.UTF_8)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/json"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, "Compartir licencia"))
+    }.onFailure {
+        Toast.makeText(context, it.message ?: "No se pudo compartir el archivo.", Toast.LENGTH_LONG).show()
+    }
+}
+
+private fun formatDate(epochSeconds: Long?): String {
+    if (epochSeconds == null) return "Sin vencimiento"
+    return SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date(epochSeconds * 1000L))
+}
+
+private val PACKAGE_ID = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
