@@ -5,6 +5,8 @@ import com.momosad26.lmanager.data.AppProfileEntity
 import java.nio.charset.StandardCharsets
 import java.security.KeyFactory
 import java.security.MessageDigest
+import java.security.interfaces.ECPrivateKey
+import java.security.interfaces.ECPublicKey
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
 import java.util.UUID
@@ -190,6 +192,13 @@ class IdentityBackupManager(private val keyManager: SigningKeyManager) {
         val factory = KeyFactory.getInstance("EC")
         val privateKey = factory.generatePrivate(PKCS8EncodedKeySpec(privateBytes))
         val publicKey = factory.generatePublic(X509EncodedKeySpec(publicBytes))
+        val privateParams = (privateKey as? ECPrivateKey)?.params
+        val publicParams = (publicKey as? ECPublicKey)?.params
+        require(
+            privateParams != null && publicParams != null &&
+                privateParams.order.bitLength() == 256 &&
+                publicParams.order.bitLength() == 256
+        ) { "El respaldo no contiene una identidad ECDSA P-256." }
         val challenge = "LManager .lmbak key-pair validation v1".toByteArray(StandardCharsets.UTF_8)
         val signed = java.security.Signature.getInstance(SigningKeyManager.SIGNATURE_ALGORITHM).run {
             initSign(privateKey)
