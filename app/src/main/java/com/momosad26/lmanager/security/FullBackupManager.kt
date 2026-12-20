@@ -53,7 +53,7 @@ class FullBackupManager(private val keyManager: SigningKeyManager) {
         }
 
         val authority = RootAuthorityManager(keyManager)
-        authority.ensureRootIdentity()
+        authority.requireRootIdentity()
         val rootPrivateKey = keyManager.exportPrivateKeyPkcs8(RootAuthorityManager.ROOT_KEY_ALIAS)
         val rootPublicKey = keyManager.getPublicKeyEncoded(RootAuthorityManager.ROOT_KEY_ALIAS)
         verifyKeyPair(rootPrivateKey, rootPublicKey)
