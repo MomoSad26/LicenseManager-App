@@ -1,94 +1,90 @@
-# LManager License Format v1
+# Formato de licencia LManager
 
-LManager emits a JSON document with the .lic extension. This is a custom versioned format, not JWT or JWS.
+LManager emite documentos JSON con extensión `.lic`. El formato está versionado y no es JWT ni JWS.
 
-## Cryptography
+## Criptografía común
 
-- Curve: NIST P-256 / secp256r1.
-- Signature: SHA256withECDSA.
-- Signature encoding: DER, encoded as Base64URL without padding.
-- Public key: PEM SubjectPublicKeyInfo.
-- Signed message: the exact UTF-8 bytes of the Base64URL text in the payload field.
+- Curva: NIST P-256 / secp256r1.
+- Firma: SHA256withECDSA.
+- Firma DER codificada en Base64URL sin padding.
+- Claves públicas: X.509 SubjectPublicKeyInfo (SPKI), codificadas en Base64URL sin padding.
+- Tanto el certificado del emisor como la licencia firman exactamente los bytes UTF-8 del texto Base64URL de su campo `payload`.
 
-## Envelope
+## Formato v2 (actual)
 
-    {
-      "format": "LMANAGER-LICENSE",
-      "version": 1,
-      "algorithm": "ECDSA-P256-SHA256-DER",
-      "keyId": "application-profile-id",
-      "payload": "BASE64URL_OF_JSON",
-      "signature": "BASE64URL_OF_DER_SIGNATURE"
-    }
+Ejemplo de estructura:
 
-The decoded payload contains licenseId, productId, productName, packageId, customerName, deviceCode, issuedAt, expiresAt, licenseType and durationDays. Dates are Unix epoch seconds in UTC. For perpetual licenses, expiresAt and durationDays are JSON null.
+```json
+{
+  "format": "LMANAGER-LICENSE",
+  "version": 2,
+  "algorithm": "ECDSA-P256-SHA256-DER",
+  "keyId": "sha256-ISSUER_PUBLIC_KEY_FINGERPRINT",
+  "publicKey": "BASE64URL_ISSUER_SPKI",
+  "rootKeyId": "sha256-ROOT_PUBLIC_KEY_FINGERPRINT",
+  "rootPublicKey": "BASE64URL_ROOT_SPKI",
+  "issuerCertificate": {
+    "payload": "BASE64URL_CERTIFICATE_JSON",
+    "signature": "BASE64URL_ROOT_SIGNATURE"
+  },
+  "payload": "BASE64URL_LICENSE_JSON",
+  "signature": "BASE64URL_ISSUER_SIGNATURE"
+}
+```
 
-## Kotlin verification example
+El `keyId` del emisor y el `rootKeyId` son huellas SHA-256 de los bytes SPKI de la clave pública correspondiente:
 
-The client must embed the PEM public key that belongs to its product. Export it from the matching app profile in LManager.
+`sha256-` + Base64URL(SHA-256(publicKeySPKI)), sin padding.
 
-    import android.util.Base64
-    import org.json.JSONObject
-    import java.security.KeyFactory
-    import java.security.Signature
-    import java.security.spec.X509EncodedKeySpec
+### Certificado de la clave emisora
 
-    fun verifyLManagerLicense(
-        licenseJson: String,
-        publicKeyPem: String,
-        expectedPackageId: String,
-        expectedDeviceCode: String,
-        nowEpochSeconds: Long = System.currentTimeMillis() / 1000L
-    ): Boolean {
-        return runCatching {
-            val envelope = JSONObject(licenseJson)
-            require(envelope.getString("format") == "LMANAGER-LICENSE")
-            require(envelope.getInt("version") == 1)
-            require(envelope.getString("algorithm") == "ECDSA-P256-SHA256-DER")
+El campo `issuerCertificate.payload`, una vez decodificado de Base64URL, contiene JSON con:
 
-            val payloadBase64 = envelope.getString("payload")
-            val signatureBytes = Base64.decode(
-                envelope.getString("signature"),
-                Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
-            )
-            val payloadBytes = Base64.decode(
-                payloadBase64,
-                Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
-            )
+- `format`: `LMANAGER-ISSUER-CERTIFICATE`.
+- `version`: `1`.
+- `algorithm`: `ECDSA-P256-SHA256-DER`.
+- `rootKeyId`: huella de la autoridad raíz que firma el certificado.
+- `issuerKeyId`: huella de la clave pública que firma la licencia.
+- `productId`: UUID del perfil de aplicación de LManager.
+- `packageId`: identificador Android del producto.
+- `publicKey`: clave pública de emisión en SPKI/Base64URL.
+- `issuedAt`: fecha de emisión del certificado, Unix epoch seconds.
 
-            val pemBody = publicKeyPem
-                .replace("-----BEGIN PUBLIC KEY-----", "")
-                .replace("-----END PUBLIC KEY-----", "")
-                .replace("\\s".toRegex(), "")
-            val publicKeyBytes = Base64.decode(pemBody, Base64.DEFAULT)
-            val publicKey = KeyFactory.getInstance("EC")
-                .generatePublic(X509EncodedKeySpec(publicKeyBytes))
+La firma de `issuerCertificate` se verifica con la clave pública raíz incluida en `rootPublicKey`. La firma del campo superior `signature` se verifica con la clave de emisión indicada por `publicKey`.
 
-            val verifier = Signature.getInstance("SHA256withECDSA")
-            verifier.initVerify(publicKey)
-            verifier.update(payloadBase64.toByteArray(Charsets.UTF_8))
-            require(verifier.verify(signatureBytes))
+El payload de licencia contiene `licenseId`, `productId`, `productName`, `packageId`, `customerName`, `deviceCode`, `issuedAt`, `expiresAt`, `licenseType` y `durationDays`. Las fechas son Unix epoch seconds UTC. Para licencias perpetuas, `expiresAt` y `durationDays` son JSON null.
 
-            val payload = JSONObject(String(payloadBytes, Charsets.UTF_8))
-            require(payload.getString("packageId") == expectedPackageId)
-            require(payload.getString("deviceCode") == expectedDeviceCode)
+## Cadena de confianza y validación del cliente
 
-            val expiry = payload.opt("expiresAt")
-            expiry == JSONObject.NULL || nowEpochSeconds <= payload.getLong("expiresAt")
-        }.getOrDefault(false)
-    }
+Una aplicación comercial debe incorporar/pinear en su código fuente la clave pública raíz obtenida desde **Clave raíz pública** en LManager. Nunca debe confiar en una raíz desconocida solo porque la licencia la incluya.
 
-This example is a starting integration point. A production client must also pin the expected keyId, handle malformed or missing licenses explicitly, and apply its own clock-tampering policy. An offline app cannot guarantee an accurate current time if the device clock is controlled by the user.
+Orden de validación recomendado:
 
-## Compatibility warning
+1. Validar formato, versión, algoritmo y límites de tamaño.
+2. Calcular la huella de `rootPublicKey` y compararla con `rootKeyId`; compararla también con la raíz fijada en el cliente.
+3. Verificar la firma del certificado del emisor con la raíz fijada.
+4. Comprobar dentro del certificado `rootKeyId`, `issuerKeyId`, `productId`, `packageId` y la clave pública de emisión.
+5. Calcular la huella de `publicKey` y comprobar que coincide con ambos `keyId`.
+6. Verificar la firma de la licencia con la clave pública de emisión certificada.
+7. Validar el producto, Package ID, código de dispositivo, fecha de emisión y vencimiento.
 
-Do not mix this format with Ed25519/JWS or another experimental license structure. The algorithm, payload serialization and signature encoding are part of the verification contract. A format change requires a new version.
+La clave privada raíz permanece exclusivamente en LManager y en respaldos completos cifrados. No se incluye en las licencias ni debe distribuirse a las aplicaciones cliente. Las claves privadas de emisión por aplicación tampoco se incluyen en el archivo `.lic`.
+
+### Probador privado
+
+El Probador de licencias usa confianza inicial TOFU (*Trust On First Use*): después de validar una primera licencia v2 completa, guarda la huella de esa raíz y rechaza licencias posteriores de otra raíz. Esto es apropiado para la herramienta privada de pruebas cuando la primera licencia se recibe directamente del emisor legítimo. No sustituye al pinning de raíz previo requerido por aplicaciones comerciales.
+
+## Compatibilidad v1
+
+Las licencias v1 anteriores contienen `keyId`, `payload` y `signature`, pero no incluyen una clave pública ni un certificado raíz. El Probador conserva una ruta de verificación v1 únicamente para instalaciones que ya tenían guardada la clave pública y el Key ID antiguos. Las nuevas emisiones se realizan en v2.
+
+## Recuperación de la autoridad raíz
+
+La autoridad raíz se crea explícitamente desde la acción **Crear / exportar clave raíz pública**. Las operaciones de emisión y respaldo completo exigen que esa identidad ya exista; no generan silenciosamente una raíz nueva cuando falta. En una instalación posterior, restaura primero el respaldo completo v2 antes de emitir licencias.
 
 
-## Beta signing-key migration
+La raíz debe conservarse durante toda la vida de las aplicaciones cliente. License Manager genera la autoridad raíz una vez, la almacena cifrada localmente y la incluye en los respaldos completos v2. Tras reinstalar LManager, restaura el **respaldo completo** para recuperar la misma raíz y las identidades de emisión de las aplicaciones.
 
-The current beta stores recoverable ECDSA P-256 signing identities encrypted locally and supports password-encrypted `.lmbak` backups. Earlier beta builds generated non-exportable keys directly inside Android Keystore. Those old private keys cannot be exported.
+Los respaldos individuales de perfil no contienen la autoridad raíz. Si se pierde la clave privada raíz y no existe un respaldo completo recuperable, una raíz nueva no será reconocida por aplicaciones que tengan fijada la raíz anterior; esas aplicaciones necesitarán una migración de confianza deliberada.
 
-On first use of an old profile after the recovery update, LManager replaces its old key with a new ECDSA P-256 identity. This is intentionally incompatible: any license previously signed by the old identity will fail verification against the new public key. After migration, export the profile's new PEM public key and update/pin it in the corresponding client application before testing new licenses.
-
-The `.lic` envelope, payload fields, keyId and signature algorithm remain v1; only the profile's key pair changes during this beta migration. See [FORMATO_RESPALDO.md](FORMATO_RESPALDO.md) for the portable backup contract.
+La clave pública raíz se puede exportar desde LManager y distribuir o fijar dentro del código de las aplicaciones cliente. La clave pública no es secreta; la clave privada raíz sí es crítica.

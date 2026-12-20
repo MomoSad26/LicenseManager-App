@@ -68,6 +68,7 @@ import com.momosad26.lmanager.data.IssuedLicenseEntity
 import com.momosad26.lmanager.data.LicenseDatabase
 import com.momosad26.lmanager.license.LicenseIssuer
 import com.momosad26.lmanager.security.SigningKeyManager
+import com.momosad26.lmanager.security.RootAuthorityManager
 import com.momosad26.lmanager.security.IdentityBackupManager
 import com.momosad26.lmanager.security.FullBackupManager
 import com.momosad26.lmanager.security.BackupVerification
@@ -312,6 +313,11 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
             when (selectedTab) {
                 LManagerTab.APPS -> AppsScreen(
                     profiles = profiles,
+                    onExportRootKey = {
+                        runCatching { RootAuthorityManager(keyManager).exportRootPublicKeyPem() }
+                            .onSuccess { shareText(context, "Clave pública raíz de LManager", it) }
+                            .onFailure { notice = it.message ?: "No se pudo exportar la clave raíz." }
+                    },
                     onAdd = { showCreateDialog = true },
                     onSelect = { selectedProfileId = it.id },
                     onExportKey = { profile ->
@@ -546,6 +552,7 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
 @Composable
 private fun AppsScreen(
     profiles: List<AppProfileEntity>,
+    onExportRootKey: () -> Unit,
     onAdd: () -> Unit,
     onSelect: (AppProfileEntity) -> Unit,
     onExportKey: (AppProfileEntity) -> Unit,
@@ -567,13 +574,16 @@ private fun AppsScreen(
                     Text(" Añadir")
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    TextButton(onClick = onExportRootKey) { Text("Crear / exportar clave raíz pública") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     TextButton(onClick = onCreateFullBackup) { Text("Respaldo completo") }
                     TextButton(onClick = onRestoreBackup) { Text("Restaurar respaldo") }
                 }
             }
         }
         Text(
-            "Migración beta 1.1: las identidades antiguas se reemplazan por claves recuperables cuando se usan por primera vez. Las licencias beta anteriores dejarán de validar. Exporta la nueva clave pública PEM y actualiza cada aplicación cliente.",
+            "Las licencias v2 incluyen la clave pública de emisión y un certificado firmado por la autoridad raíz. Fija la clave raíz pública en cada aplicación cliente y conserva siempre un respaldo completo cifrado.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error
         )
@@ -603,7 +613,7 @@ private fun AppsScreen(
                                 TextButton(onClick = { onSelect(profile) }) { Text("Seleccionar") }
                                 TextButton(onClick = { onExportKey(profile) }) {
                                     Icon(Icons.Default.Key, contentDescription = null)
-                                    Text(" Clave pública")
+                                    Text(" Clave de emisión")
                                 }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -620,7 +630,7 @@ private fun AppsScreen(
             }
         }
         Text(
-            "La clave privada se almacena cifrada en este teléfono. Crea y conserva un archivo .lmbak para poder restaurarla después de reinstalar LManager o cambiar de dispositivo.",
+            "El respaldo completo cifrado incluye todas las claves de las aplicaciones y la autoridad raíz. Es imprescindible conservarlo para reinstalar LManager sin cambiar la identidad que reconocen tus aplicaciones cliente. Los respaldos individuales no sustituyen al respaldo completo para recuperar la autoridad raíz.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -761,7 +771,7 @@ private fun CreateAppDialog(onDismiss: () -> Unit, onCreate: (String, String) ->
                     label = { Text("Package ID (ej. com.empresa.app)") }, singleLine = true)
                 if (error != null) Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
                 Text(
-                    "Después de crear la aplicación, genera un respaldo .lmbak y guárdalo fuera del teléfono. Sin ese archivo y su contraseña no podrás recuperar la identidad tras reinstalar LManager.",
+                    "Después de registrar tus aplicaciones, crea un respaldo completo cifrado y guárdalo fuera del teléfono. Incluye la autoridad raíz, que no debe regenerarse al reinstalar LManager.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error
                 )
             }
@@ -814,7 +824,7 @@ private fun BackupPasswordDialog(
                         IdentityBackupAction.RESTORE ->
                             "LManager reconocerá si el archivo es un respaldo individual o completo. Si es completo, recuperará todas las aplicaciones y sus identidades; si es individual, recuperará solo ese perfil."
                         IdentityBackupAction.FULL_CREATE ->
-                            "Se incluirán todas las aplicaciones registradas y sus identidades criptográficas en un solo archivo cifrado. Usa una contraseña independiente de al menos 12 caracteres."
+                            "Se incluirán todas las aplicaciones, sus identidades de firma y la autoridad raíz permanente en un solo archivo cifrado. Este respaldo es el que debes conservar para reinstalar LManager sin perder la confianza de tus aplicaciones cliente. Usa una contraseña independiente de al menos 12 caracteres."
                     }
                 )
                 OutlinedTextField(
