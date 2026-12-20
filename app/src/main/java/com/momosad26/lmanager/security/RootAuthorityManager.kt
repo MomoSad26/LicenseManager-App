@@ -23,6 +23,17 @@ class RootAuthorityManager(private val keyManager: SigningKeyManager) {
         }
     }
 
+    /**
+     * Issuance and backup must never silently replace a missing trust root.
+     * Initialize a first root only through the explicit public-key export action.
+     */
+    fun requireRootIdentity() {
+        check(keyManager.hasLocalIdentity(ROOT_KEY_ALIAS)) {
+            "No se encontró la autoridad raíz. Restaura el respaldo completo de LManager. Si es la primera instalación, usa «Exportar clave raíz pública» para inicializarla."
+        }
+        keyManager.getPublicKeyEncoded(ROOT_KEY_ALIAS)
+    }
+
     fun rootPublicKeyEncoded(): ByteArray {
         ensureRootIdentity()
         return keyManager.getPublicKeyEncoded(ROOT_KEY_ALIAS)
@@ -37,7 +48,7 @@ class RootAuthorityManager(private val keyManager: SigningKeyManager) {
     }
 
     fun createIssuerCertificate(profile: AppProfileEntity, issuedAt: Long): IssuerCertificate {
-        ensureRootIdentity()
+        requireRootIdentity()
         val issuerPublicKey = keyManager.getPublicKeyEncoded(profile.keyAlias)
         val issuerKeyId = fingerprint(issuerPublicKey)
         val rootPublicKey = keyManager.getPublicKeyEncoded(ROOT_KEY_ALIAS)
