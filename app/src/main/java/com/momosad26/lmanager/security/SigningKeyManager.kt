@@ -233,6 +233,7 @@ class SigningKeyManager(context: Context) {
 
     companion object {
         const val SIGNATURE_ALGORITHM = "SHA256withECDSA"
+        const val ALGORITHM_LABEL = "ECDSA-P256-SHA256-DER"
         const val EC_CURVE = "secp256r1"
         private const val ANDROID_KEY_STORE = "AndroidKeyStore"
         private const val VAULT_KEY_ALIAS = "lmanager_local_identity_vault_v1"
