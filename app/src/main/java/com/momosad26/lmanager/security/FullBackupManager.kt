@@ -23,8 +23,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * One encrypted portable file containing every registered app profile and signing identity.
- * Individual .lmbak v1 files remain unchanged and supported.
+ * Encrypted portable backup of every app signing identity plus the long-lived trust root.
+ * Version 1 backups remain restorable, but do not contain a root authority.
  */
 class FullBackupManager(private val keyManager: SigningKeyManager) {
 
@@ -52,8 +52,21 @@ class FullBackupManager(private val keyManager: SigningKeyManager) {
                 .put("publicKeySpki", encode(publicKey)))
         }
 
+        val authority = RootAuthorityManager(keyManager)
+        authority.ensureRootIdentity()
+        val rootPrivateKey = keyManager.exportPrivateKeyPkcs8(RootAuthorityManager.ROOT_KEY_ALIAS)
+        val rootPublicKey = keyManager.getPublicKeyEncoded(RootAuthorityManager.ROOT_KEY_ALIAS)
+        verifyKeyPair(rootPrivateKey, rootPublicKey)
+        val root = JSONObject()
+            .put("keyAlias", RootAuthorityManager.ROOT_KEY_ALIAS)
+            .put("algorithm", SIGNING_ALGORITHM)
+            .put("keyId", RootAuthorityManager.fingerprint(rootPublicKey))
+            .put("privateKeyPkcs8", encode(rootPrivateKey))
+            .put("publicKeySpki", encode(rootPublicKey))
+
         val payload = JSONObject()
             .put("profiles", items)
+            .put("rootAuthority", root)
             .put("createdAt", System.currentTimeMillis() / 1000L)
             .toString().toByteArray(StandardCharsets.UTF_8)
 
@@ -61,7 +74,7 @@ class FullBackupManager(private val keyManager: SigningKeyManager) {
         val nonce = ByteArray(NONCE_BYTES).also { java.security.SecureRandom().nextBytes(it) }
         val cipher = Cipher.getInstance(CIPHER)
         cipher.init(Cipher.ENCRYPT_MODE, deriveKey(password, salt), GCMParameterSpec(GCM_TAG_BITS, nonce))
-        cipher.updateAAD(AAD)
+        cipher.updateAAD(aadFor(VERSION))
         val ciphertext = cipher.doFinal(payload)
         return JSONObject()
             .put("format", FORMAT)
@@ -77,22 +90,29 @@ class FullBackupManager(private val keyManager: SigningKeyManager) {
 
     fun restoreBackup(bytes: ByteArray, password: String): List<AppProfileEntity> {
         validatePassword(password)
-        val profiles = decryptAndValidate(bytes, password)
-        // All entries are decrypted and validated before changing any local identity.
-        profiles.forEach { decoded ->
-            keyManager.importSigningKey(decoded.profile.keyAlias, decoded.privateKey, decoded.publicKey)
+        val decoded = decryptAndValidate(bytes, password)
+        // Every key has already been decrypted and validated before any local change.
+        decoded.rootAuthority?.let { root ->
+            keyManager.importSigningKey(RootAuthorityManager.ROOT_KEY_ALIAS, root.privateKey, root.publicKey)
         }
-        return profiles.map { it.profile }
+        decoded.profiles.forEach { profile ->
+            keyManager.importSigningKey(profile.profile.keyAlias, profile.privateKey, profile.publicKey)
+        }
+        return decoded.profiles.map { it.profile }
     }
 
-    private fun decryptAndValidate(bytes: ByteArray, password: String): List<DecodedProfile> {
+    private fun decryptAndValidate(bytes: ByteArray, password: String): DecodedFullBackup {
         require(bytes.isNotEmpty() && bytes.size <= MAX_BACKUP_BYTES) {
             "El respaldo está vacío o supera el tamaño permitido."
         }
         val envelope = runCatching { JSONObject(String(bytes, StandardCharsets.UTF_8)) }
             .getOrElse { throw IllegalArgumentException("El archivo no es un respaldo completo de LManager válido.") }
-        require(envelope.optString("format") == FORMAT && envelope.optInt("version", -1) == VERSION) {
-            "El formato o la versión del respaldo completo no es compatible."
+        require(envelope.optString("format") == FORMAT) {
+            "El formato del respaldo completo no es compatible."
+        }
+        val backupVersion = envelope.optInt("version", -1)
+        require(backupVersion in MIN_SUPPORTED_VERSION..VERSION) {
+            "La versión del respaldo completo no es compatible."
         }
         require(envelope.optString("kdf") == KDF &&
             envelope.optInt("iterations", -1) == ITERATIONS &&
@@ -108,14 +128,15 @@ class FullBackupManager(private val keyManager: SigningKeyManager) {
         val plaintext = try {
             Cipher.getInstance(CIPHER).run {
                 init(Cipher.DECRYPT_MODE, deriveKey(password, salt), GCMParameterSpec(GCM_TAG_BITS, nonce))
-                updateAAD(AAD)
+                updateAAD(aadFor(backupVersion))
                 doFinal(ciphertext)
             }
         } catch (_: AEADBadTagException) {
             throw IllegalArgumentException("La contraseña es incorrecta o el respaldo fue modificado.")
         }
 
-        val array = JSONObject(String(plaintext, StandardCharsets.UTF_8)).getJSONArray("profiles")
+        val payload = JSONObject(String(plaintext, StandardCharsets.UTF_8))
+        val array = payload.getJSONArray("profiles")
         require(array.length() in 1..MAX_PROFILES) { "El respaldo no contiene una cantidad válida de aplicaciones." }
         val result = ArrayList<DecodedProfile>(array.length())
         val ids = HashSet<String>()
@@ -139,13 +160,26 @@ class FullBackupManager(private val keyManager: SigningKeyManager) {
             val privateKey = decode(item.getString("privateKeyPkcs8"))
             val publicKey = decode(item.getString("publicKeySpki"))
             verifyKeyPair(privateKey, publicKey)
-            result += DecodedProfile(
-                AppProfileEntity(id, name, packageId, alias, createdAt),
-                privateKey,
-                publicKey
-            )
+            result += DecodedProfile(AppProfileEntity(id, name, packageId, alias, createdAt), privateKey, publicKey)
         }
-        return result
+
+        val rootAuthority = if (backupVersion >= 2) {
+            val root = payload.getJSONObject("rootAuthority")
+            require(root.getString("keyAlias") == RootAuthorityManager.ROOT_KEY_ALIAS &&
+                root.optString("algorithm") == SIGNING_ALGORITHM) {
+                "El respaldo contiene una autoridad raíz no compatible."
+            }
+            val privateKey = decode(root.getString("privateKeyPkcs8"))
+            val publicKey = decode(root.getString("publicKeySpki"))
+            verifyKeyPair(privateKey, publicKey)
+            require(root.getString("keyId") == RootAuthorityManager.fingerprint(publicKey)) {
+                "La huella de la autoridad raíz no coincide con su clave pública."
+            }
+            DecodedRootAuthority(privateKey, publicKey)
+        } else {
+            null
+        }
+        return DecodedFullBackup(result, rootAuthority)
     }
 
     private fun verifyKeyPair(privateBytes: ByteArray, publicBytes: ByteArray) {
@@ -195,10 +229,23 @@ class FullBackupManager(private val keyManager: SigningKeyManager) {
     private fun decode(value: String): ByteArray =
         Base64.decode(value, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
 
+    private fun aadFor(version: Int): ByteArray =
+        "$FORMAT|$version|$KDF|$ITERATIONS|$CIPHER_LABEL".toByteArray(StandardCharsets.UTF_8)
+
     private data class DecodedProfile(
         val profile: AppProfileEntity,
         val privateKey: ByteArray,
         val publicKey: ByteArray
+    )
+
+    private data class DecodedRootAuthority(
+        val privateKey: ByteArray,
+        val publicKey: ByteArray
+    )
+
+    private data class DecodedFullBackup(
+        val profiles: List<DecodedProfile>,
+        val rootAuthority: DecodedRootAuthority?
     )
 
     companion object {
@@ -209,7 +256,8 @@ class FullBackupManager(private val keyManager: SigningKeyManager) {
         const val MIN_PASSWORD_LENGTH = 12
         const val BACKUP_FILE_EXTENSION = ".lmbak"
         private const val FORMAT = "LMANAGER-FULL-BACKUP"
-        private const val VERSION = 1
+        private const val MIN_SUPPORTED_VERSION = 1
+        private const val VERSION = 2
         private const val SIGNING_ALGORITHM = "ECDSA-P256-SHA256-DER"
         private const val KDF = "PBKDF2WithHmacSHA256"
         private const val ITERATIONS = 600_000
@@ -222,7 +270,6 @@ class FullBackupManager(private val keyManager: SigningKeyManager) {
         private const val KEY_BITS = 256
         private const val MAX_PROFILES = 500
         private const val MAX_BACKUP_BYTES = 10 * 1024 * 1024
-        private val AAD = "$FORMAT|$VERSION|$KDF|$ITERATIONS|$CIPHER_LABEL".toByteArray(StandardCharsets.UTF_8)
         private val PACKAGE_ID = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
     }
 }
