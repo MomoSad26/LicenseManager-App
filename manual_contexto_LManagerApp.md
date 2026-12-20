@@ -510,10 +510,10 @@ Los artefactos de GitHub Actions son temporales y caducan según el período de 
 3. **El panel web es posterior.** No mezclar su backend o modelo de licencias con este desarrollo móvil sin decisión explícita.
 4. **El sistema anterior de licencias también queda aplazado.** Este repositorio es un proyecto separado.
 5. **Una clave por aplicación.** Evitar compartir la misma clave privada entre productos.
-6. **Clave privada no exportable desde LManager.** Actualmente reside en Android Keystore; la exportación prevista y disponible es solamente de la clave pública.
+6. **Identidades de licencia recuperables mediante respaldo cifrado.** La clave privada ECDSA de cada perfil se genera para poder respaldarse: se cifra localmente con AES-GCM y una clave AES protegida por Android Keystore. La clave privada no se exporta en claro; el archivo `.lmbak` la protege con contraseña independiente. Esta arquitectura no ofrece la misma garantía de no exportabilidad que una clave ECDSA generada directamente dentro del hardware seguro.
 7. **Formato actual: LMANAGER-LICENSE v1 / ECDSA P-256 / SHA256withECDSA.** No cambiarlo de manera silenciosa.
 8. **Activación offline.** El archivo se firma en el teléfono y puede verificarse localmente en la aplicación cliente cuando esta tenga la clave pública correspondiente.
-9. **No prometer recuperación de claves todavía.** Es una limitación real que debe resolverse antes del uso crítico o comercial.
+9. **La recuperación depende de `.lmbak`.** Para conservar una identidad de firma, crear y comprobar un respaldo por perfil y guardar su contraseña en un lugar seguro. Una clave antigua no exportable que ya se haya perdido no puede reconstruirse desde la clave pública ni desde el keystore de firma Android.
 10. **No declarar una compilación como prueba funcional.** Después de cada cambio importante, verificar CI y probar en un dispositivo real cuando el flujo dependa de Android.
 
 ---
@@ -558,5 +558,31 @@ La compilación release utiliza una identidad de firma Android independiente de 
 - El workflow actual se ejecuta únicamente de forma manual y genera el APK Release firmado. No tiene disparadores de push ni de pull request.
 - El artefacto se publica como `LManager-release-signed-apk` con retención de 30 días.
 - `.gitignore` excluye archivos `.jks` y `.keystore`.
+
+### 15.1 Diferencia entre el keystore Android y el respaldo de licencias
+
+No confundir estos dos archivos: cumplen funciones distintas y ninguno sustituye al otro.
+
+| Archivo | Qué protege | Para qué se utiliza |
+|---|---|---|
+| `lmanager-release.jks` (si es el keystore configurado para release) | La identidad de firma Android de la aplicación LManager | Firmar el APK para publicar actualizaciones que Android reconozca como procedentes del mismo desarrollador |
+| `.lmbak` | La identidad ECDSA de un perfil de aplicación registrado dentro de LManager | Recuperar la capacidad de emitir licencias para ese producto |
+
+El archivo `.jks` es un almacén binario; es normal que no se pueda leer como texto. Puede contener una entrada de clave privada, pero eso no significa que contenga las claves ECDSA usadas para firmar las licencias de los productos. La clave privada Android tampoco se debe compartir ni subir al repositorio.
+
+Para inspeccionar el almacén desde Windows:
+
+1. Abrir la carpeta donde está `lmanager-release.jks`.
+2. Escribir `cmd` en la barra de direcciones del Explorador y pulsar Enter.
+3. Ejecutar:
+
+```bash
+keytool -list -v -keystore lmanager-release.jks
+```
+
+4. Introducir la contraseña cuando la solicite. La consola no muestra los caracteres mientras se escriben; es normal.
+5. Revisar `Alias name` y `Entry type`. Una entrada `PrivateKeyEntry` indica que existe una entrada de clave privada asociada a un certificado.
+
+Si Windows indica que `keytool` no se reconoce, hay que instalar/configurar un JDK y agregar su carpeta `bin` al PATH, o ejecutar `keytool.exe` usando su ruta completa. No pegar contraseñas, claves privadas ni el archivo JKS en chats o incidencias.
 
 **Estado:** configuración del workflow revisada en `main`. La firma y el artefacto release deben considerarse verificados solamente después de una ejecución exitosa de `assembleRelease` y de comprobar e instalar el APK generado.
