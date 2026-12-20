@@ -119,6 +119,7 @@ Estructura principal actual:
 │       │   ├── license/
 │       │   │   └── LicenseIssuer.kt
 │       │   └── security/
+│       │       ├── FullBackupManager.kt
 │       │       ├── IdentityBackupManager.kt
 │       │       ├── LocalPasswordStore.kt
 │       │       └── SigningKeyManager.kt
@@ -140,7 +141,8 @@ Estructura principal actual:
 - `MainActivity.kt`: punto de entrada, control de acceso mediante contraseña, navegación inferior y pantallas de Aplicaciones, Emitir e Historial. Contiene actualmente gran parte de la interfaz y de la coordinación de acciones.
 - `data/LicenseDatabase.kt`: entidades Room, DAO, base de datos y singleton de acceso.
 - `security/SigningKeyManager.kt`: generación ECDSA P-256, almacenamiento cifrado local de claves PKCS#8 y firma de licencias. El archivo privado se cifra con AES-GCM y una clave local protegida por Android Keystore.
-- `security/IdentityBackupManager.kt`: creación, descifrado, verificación y restauración de archivos `.lmbak` con PBKDF2-HMAC-SHA256 y AES-256-GCM.
+- `security/IdentityBackupManager.kt`: creación, descifrado, verificación y restauración de archivos `.lmbak` individuales con PBKDF2-HMAC-SHA256 y AES-256-GCM.
+- `security/FullBackupManager.kt`: creación y restauración de un único respaldo cifrado con todos los perfiles y sus identidades ECDSA. Detecta y valida el formato completo, verifica todas las parejas de claves y usa PBKDF2-HMAC-SHA256 (600.000 iteraciones) más AES-256-GCM.
 - `security/LocalPasswordStore.kt`: generación de sal, derivación PBKDF2 y verificación de la contraseña maestra.
 - `license/LicenseIssuer.kt`: creación del payload, serialización, firma y envoltura JSON del archivo `.lic`.
 - `docs/FORMATO_LICENCIA.md`: contrato técnico de la licencia v1 y ejemplo inicial de verificación Kotlin para aplicaciones cliente.
@@ -254,7 +256,7 @@ Room utiliza actualmente la base de datos `lmanager.db`.
 | `isPerpetual` | Boolean | Indica si no tiene vencimiento |
 | `licenseJson` | String | Contenido íntegro del archivo de licencia |
 
-El DAO permite observar perfiles, insertar perfiles, observar licencias por aplicación e insertar licencias. No existen operaciones de edición o eliminación de perfiles/licencias ni migraciones versionadas de la base de datos.
+El DAO permite observar perfiles, insertar un perfil o restaurar una lista de perfiles, observar licencias por aplicación e insertar licencias. La restauración masiva de perfiles utiliza inserción con reemplazo por ID. No existen operaciones de edición o eliminación de perfiles/licencias ni migraciones versionadas de la base de datos.
 
 ---
 
@@ -289,8 +291,11 @@ La continuidad de una identidad depende de conservar un archivo `.lmbak` válido
 - **Respaldo completo:** en el encabezado de Aplicaciones, el botón **Respaldo completo** crea un único `.lmbak` cifrado con todos los perfiles y sus identidades ECDSA originales. Se solicita y confirma una contraseña independiente de al menos 12 caracteres.
 - **Verificar respaldo:** desde la misma tarjeta, se elige **Verificar respaldo**, se selecciona el archivo y se introduce su contraseña. Se verifica el formato, el descifrado autenticado, los metadatos y que la clave privada firme correctamente frente a la clave pública incluida. También se compara la clave pública con la identidad local cuando está disponible.
 - **Restaurar respaldo:** el botón **Restaurar respaldo** permite seleccionar un `.lmbak`. LManager detecta si es un respaldo individual v1 o un respaldo completo. El individual restaura un perfil; el completo restaura todos los perfiles e identidades incluidos. Los perfiles con el mismo ID se reemplazan; los perfiles locales que no estén en el archivo se conservan.
-- El respaldo completo usa el formato independiente `LMANAGER-FULL-BACKUP` v1, PBKDF2-HMAC-SHA256 (600.000 iteraciones) y AES-256-GCM. El límite de lectura es 10 MiB y admite hasta 500 perfiles.
+- El respaldo completo usa el formato independiente `LMANAGER-FULL-BACKUP` v1, PBKDF2-HMAC-SHA256 (600.000 iteraciones) y AES-256-GCM. El límite de lectura es 10 MiB y admite hasta 500 perfiles. El archivo contiene metadatos y claves dentro del ciphertext autenticado; usa sal aleatoria de 16 bytes, nonce de 12 bytes y AAD ligado al formato/parámetros criptográficos.
 - El respaldo completo **no incluye el historial de licencias emitidas**, la contraseña maestra, preferencias ni credenciales de firma del APK. El respaldo individual tampoco incluye historial.
+- Antes de importar, `FullBackupManager` descifra y valida la lista completa, comprueba UUID únicos, Package ID, alias esperado y que cada clave privada PKCS#8 corresponda a su clave pública X.509/SPKI mediante una firma de prueba ECDSA P-256.
+- La restauración conserva los perfiles locales que no estén en el archivo y reemplaza por ID los que coincidan. Las identidades se importan en Android Keystore/almacenamiento cifrado local y después se guardan los perfiles en Room. Aunque los datos se validan antes de empezar, no existe todavía una transacción atómica conjunta entre Keystore y Room: si ocurre un fallo del sistema durante la importación, debe revisarse el estado antes de repetirla.
+- La acción **Restaurar respaldo** detecta el formato completo automáticamente; no hay un segundo botón de restauración separado.
 - El archivo usa PBKDF2-HMAC-SHA256 con 600.000 iteraciones para derivar una clave AES-256 y AES-256-GCM para cifrar/autenticar el contenido.
 - El perfil, el identificador, el Package ID, el alias y ambas claves permanecen dentro del texto cifrado. El archivo no contiene la contraseña.
 - LManager no almacena ni puede recuperar la contraseña del respaldo. Se recomienda guardar el archivo y la contraseña en ubicaciones separadas y tener dos copias seguras del archivo.
@@ -473,6 +478,7 @@ Los artefactos de GitHub Actions son temporales y caducan según el período de 
 - [x] Crear, verificar y restaurar respaldos cifrados `.lmbak` individuales.
 - [x] Crear un respaldo completo cifrado con todas las aplicaciones e identidades.
 - [x] Restaurar desde la opción común de restauración, detectando automáticamente respaldo individual o completo.
+- [x] Documentar el formato completo en `docs/FORMATO_RESPALDO.md`.
 - [x] Emisión de licencias temporales.
 - [x] Emisión de licencias perpetuas.
 - [x] Vinculación de licencia a un código de dispositivo introducido por el operador.
@@ -492,6 +498,7 @@ Los artefactos de GitHub Actions son temporales y caducan según el período de 
 - [ ] Probar una licencia real de extremo a extremo con Peter Services antes de declarar compatibilidad.
 - [ ] Probar crear, verificar, restaurar y compartir archivos `.lmbak` individuales y completos en un dispositivo Android físico.
 - [ ] Probar restauración del respaldo completo después de desinstalar/borrar datos y en un segundo teléfono; comprobar que cada Key ID y clave pública coincidan con los originales.
+- [ ] Probar archivos completos con contraseña incorrecta, contenido alterado, archivo truncado, perfiles duplicados y un perfil local preexistente con el mismo ID.
 - [ ] Probar restauración después de desinstalar/borrar datos y en un segundo teléfono.
 - [ ] Crear flujo de bloqueo al volver del segundo plano e inactividad.
 - [ ] Definir recuperación segura de acceso cuando se olvida la contraseña maestra.
@@ -593,3 +600,33 @@ keytool -list -v -keystore lmanager-release.jks
 Si Windows indica que `keytool` no se reconoce, hay que instalar/configurar un JDK y agregar su carpeta `bin` al PATH, o ejecutar `keytool.exe` usando su ruta completa. No pegar contraseñas, claves privadas ni el archivo JKS en chats o incidencias.
 
 **Estado:** configuración del workflow revisada en `main`. La firma y el artefacto release deben considerarse verificados solamente después de una ejecución exitosa de `assembleRelease` y de comprobar e instalar el APK generado.
+
+
+## 16. Actualización — respaldo completo (20-12-2026)
+
+Se añadió a `main` la función de respaldo completo. El botón **Respaldo completo** aparece en el encabezado de la pantalla Aplicaciones, junto al botón **Restaurar respaldo**. El usuario puede generar un único archivo `.lmbak` que contiene todos los perfiles registrados y sus identidades ECDSA originales.
+
+### Comportamiento actual
+
+- Crear solicita contraseña y confirmación; la contraseña debe tener al menos 12 caracteres.
+- El archivo se genera con nombre `LManager-Completo-<timestamp>.lmbak` y se comparte mediante el flujo de compartir de Android.
+- Restaurar usa el mismo selector de archivo para respaldos individuales y completos. El código reconoce `LMANAGER-FULL-BACKUP` y dirige el archivo a `FullBackupManager`; los respaldos individuales siguen usando `IdentityBackupManager`.
+- Un respaldo completo restaura todos los perfiles incluidos. Si un ID ya existe localmente, la fila Room correspondiente se reemplaza; perfiles no incluidos se conservan.
+- La restauración recupera las claves originales, por lo que el `keyId` (UUID del perfil) y la clave pública permanecen iguales a los que tenían las licencias previamente emitidas.
+
+### Límites y precauciones
+
+- No se incluyen licencias del historial, contraseña maestra, preferencias ni keystore de firma del APK.
+- El archivo y su contraseña deben guardarse fuera del teléfono y por separado. Mantener al menos dos copias.
+- No se debe prometer recuperación automática sin el archivo y su contraseña.
+- La validación criptográfica previa reduce errores de formato y de parejas de claves, pero la importación al Keystore y la escritura Room no son todavía una única operación atómica.
+- La implementación está publicada en `main`, pero **no debe considerarse probada** hasta compilar el APK, instalarlo y probar creación/restauración en un dispositivo físico y en un segundo teléfono.
+
+### Commits de implementación
+
+- `09741c4` — detección del formato de respaldo completo.
+- `0d6c653` — restauración común para archivos individuales y completos.
+- `7197f93` — documentación técnica del formato completo.
+- `f33b98f` — actualización previa del manual para el respaldo completo.
+
+Los commits anteriores se encuentran en el historial de `main`. Consultar siempre el código más reciente antes de hacer cambios posteriores.
