@@ -68,7 +68,7 @@ El futuro panel web y el sistema de licencias definido anteriormente son trabajo
 | Gradle usado por CI | 8.9 |
 | Kotlin | 2.0.21 |
 
-La variante `debug` agrega el sufijo `.debug` al Application ID y `-debug` al nombre de versión. El APK generado por el flujo actual es un APK de depuración; no es todavía un paquete release preparado para distribución pública.
+La variante `debug` agrega el sufijo `.debug` al Application ID y `-debug` al nombre de versión. El workflow vigente compila la variante `release` firmada; no se debe considerar lista para distribución hasta verificar el resultado de una ejecución exitosa y probar el APK.
 
 El manifiesto declara `allowBackup=false` y un `FileProvider` no exportado para compartir archivos de licencia desde el directorio de caché.
 
@@ -138,7 +138,7 @@ Estructura principal actual:
 - `security/LocalPasswordStore.kt`: generación de sal, derivación PBKDF2 y verificación de la contraseña maestra.
 - `license/LicenseIssuer.kt`: creación del payload, serialización, firma y envoltura JSON del archivo `.lic`.
 - `docs/FORMATO_LICENCIA.md`: contrato técnico de la licencia v1 y ejemplo inicial de verificación Kotlin para aplicaciones cliente.
-- `.github/workflows/android.yml`: compilación automática y publicación del artefacto APK en GitHub Actions.
+- `.github/workflows/android.yml`: compilación manual de la variante release firmada y publicación del APK como artefacto en GitHub Actions.
 
 La aplicación no usa actualmente Hilt ni otra capa de inyección de dependencias.
 
@@ -391,41 +391,59 @@ La opción Copiar coloca el JSON completo de la licencia en el portapapeles; no 
 
 ---
 
-## 10. Compilación automática y estado verificado
+## 10. Compilación manual y estado del workflow
 
-El archivo `.github/workflows/android.yml` ejecuta la compilación en:
+El archivo `.github/workflows/android.yml` está configurado actualmente **solo con `workflow_dispatch`**. Esto significa que la compilación no se inicia automáticamente al hacer push a `main` ni al abrir/actualizar un pull request. El propietario decide cuándo iniciar cada ejecución desde GitHub Actions.
 
-- Push a `main`.
-- Pull request hacia `main`.
-- Ejecución manual mediante `workflow_dispatch`.
+### Cómo iniciar una compilación
 
-El workflow actual:
+1. Abrir el repositorio en GitHub.
+2. Entrar en la pestaña **Actions**.
+3. Seleccionar el workflow **Android build**.
+4. Pulsar **Run workflow**.
+5. Elegir la rama que se desea compilar (normalmente `main`).
+6. Confirmar con **Run workflow**.
+
+### Qué genera el workflow actual
 
 1. Usa Ubuntu.
 2. Configura JDK 17.
 3. Configura Android SDK con platform-tools, Android 35 y Build Tools 35.0.0.
 4. Instala Gradle 8.9.
-5. Ejecuta `gradle --no-daemon assembleDebug`.
-6. Sube `app/build/outputs/apk/debug/*.apk` como artefacto `LManager-debug-apk`.
-7. Conserva el artefacto durante 14 días.
+5. Comprueba y decodifica el keystore de distribución desde el secreto `ANDROID_KEYSTORE_BASE64`.
+6. Ejecuta `gradle --no-daemon assembleRelease`, proporcionando las credenciales de firma mediante secretos/variables de entorno.
+7. Publica `app/build/outputs/apk/release/*.apk` como artefacto `LManager-release-signed-apk`, con retención de 30 días.
+8. Elimina el keystore temporal al finalizar, incluso si ocurre un error.
 
-Se actualizó el workflow a versiones recientes de las acciones porque el setup anterior intentaba instalar el paquete retirado `tools` del Android SDK.
+### Secretos requeridos
 
-### Última compilación verificada al redactar este documento
+Para que la ejecución pueda firmar el APK, deben existir en la configuración de secretos del repositorio:
 
-| Dato | Valor |
-|---|---|
-| Resultado | Correcto / success |
-| Workflow run | `50653685511` |
-| Commit compilado | `fdd8ea90be913aa58c8a6bc306a0f2798bb1cf3a` |
-| Artefacto | `LManager-debug-apk` |
-| Tamaño reportado | 16.083.116 bytes |
-| Expiración del artefacto | 3 de enero de 2027 |
-| Enlace de ejecución | [Ver GitHub Actions](https://github.com/MomoSad26/LicenseManager-App/actions/runs/50653685511) |
+- `ANDROID_KEYSTORE_BASE64`
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD`
 
-Esta compilación confirma que `assembleDebug` y la subida del artefacto finalizaron correctamente. No equivale a una prueba funcional en teléfono físico, prueba criptográfica completa de extremo a extremo, ni a una compilación release firmada para producción.
+El keystore de distribución debe mantenerse fuera del repositorio. El workflow lo reconstruye temporalmente en `$RUNNER_TEMP`, restringe sus permisos y lo elimina al terminar. No se deben escribir contraseñas ni incluir el keystore en archivos versionados.
 
-Los artefactos de GitHub Actions son temporales. Si ya expiraron, se debe ejecutar nuevamente el workflow para obtener otro APK.
+### Control del momento de compilación
+
+- **Estado actual: manual.** Solo se compila cuando alguien inicia el workflow mediante **Run workflow**.
+- Un push a `main` no inicia una compilación.
+- Un pull request tampoco inicia una compilación.
+- La ejecución manual permite seleccionar la rama.
+- El workflow actual no ofrece una selección entre Debug y Release: genera únicamente el APK Release firmado.
+- Si falta alguno de los secretos de firma o el keystore no es válido, la ejecución falla; no se genera un APK firmado válido.
+
+Para cambiar este comportamiento en el futuro, habrá que modificar los disparadores `on:` del workflow. Por ejemplo, se podrían añadir `push` o `pull_request` si se desea volver a compilar automáticamente, o agregar entradas manuales para elegir entre Debug y Release.
+
+### Estado verificado y cautelas
+
+La configuración del archivo fue revisada en la rama `main` y contiene únicamente `workflow_dispatch`, además de los pasos para construir y subir el APK Release firmado. Esta revisión confirma la configuración, **no** que una ejecución reciente haya terminado correctamente.
+
+No declarar una compilación release firmada como validada hasta comprobar que GitHub Actions finalizó correctamente, que el artefacto `LManager-release-signed-apk` existe y que el APK se instala y funciona en un dispositivo de prueba. Una compilación exitosa no sustituye las pruebas funcionales ni las verificaciones criptográficas de extremo a extremo.
+
+Los artefactos de GitHub Actions son temporales y caducan según el período de retención configurado.
 
 ---
 
@@ -447,7 +465,7 @@ Los artefactos de GitHub Actions son temporales. Si ya expiraron, se debe ejecut
 - [x] Persistencia local del historial.
 - [x] Copiar licencia al portapapeles.
 - [x] Compartir licencia como archivo `.lic`.
-- [x] CI para construir y subir APK debug.
+- [x] Workflow manual de GitHub Actions para construir y subir APK Release firmado (la ejecución real debe comprobarse antes de considerar validada la distribución).
 
 ### Pendiente de desarrollo o validación
 
@@ -519,7 +537,7 @@ Este archivo describe lo que existe y lo que se ha decidido, no lo que se espera
 - [Última compilación verificada](https://github.com/MomoSad26/LicenseManager-App/actions/runs/50653685511)
 
 
-## 15. Firma Android release (configuración añadida)
+## 15. Firma Android release
 
 La compilación release utiliza una identidad de firma Android independiente de las claves ECDSA que LManager crea para emitir licencias.
 
@@ -527,8 +545,8 @@ La compilación release utiliza una identidad de firma Android independiente de 
 - GitHub Actions recibe el keystore mediante el secreto `ANDROID_KEYSTORE_BASE64` y las credenciales mediante `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` y `ANDROID_KEY_PASSWORD`.
 - El workflow reconstruye el archivo temporalmente dentro de `$RUNNER_TEMP`, limita sus permisos y lo elimina al finalizar.
 - Gradle lee las credenciales desde variables de entorno; no hay contraseñas escritas en los archivos versionados.
-- Push a `main` y ejecución manual generan APK debug y, cuando están disponibles los secretos, APK release firmado. Los pull requests generan solamente debug, para no exponer secretos a código de PR.
-- El artefacto release se publica como `LManager-release-signed-apk` con retención de 30 días.
+- El workflow actual se ejecuta únicamente de forma manual y genera el APK Release firmado. No tiene disparadores de push ni de pull request.
+- El artefacto se publica como `LManager-release-signed-apk` con retención de 30 días.
 - `.gitignore` excluye archivos `.jks` y `.keystore`.
 
-**Estado:** configuración preparada en el repositorio; no declarar el APK firmado hasta que GitHub Actions complete con éxito el paso `assembleRelease` y se verifique el artefacto resultante.
+**Estado:** configuración del workflow revisada en `main`. La firma y el artefacto release deben considerarse verificados solamente después de una ejecución exitosa de `assembleRelease` y de comprobar e instalar el APK generado.
