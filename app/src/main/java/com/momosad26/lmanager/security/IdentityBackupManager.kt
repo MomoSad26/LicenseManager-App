@@ -84,12 +84,15 @@ class IdentityBackupManager(private val keyManager: SigningKeyManager) {
             }
         }
 
-        val matchesCurrent = expectedProfile != null &&
-            keyManager.hasLocalIdentity(expectedProfile.keyAlias) &&
-            MessageDigest.isEqual(
-                keyManager.getPublicKeyEncoded(expectedProfile.keyAlias),
-                decoded.publicKey
-            )
+        val matchesCurrent = expectedProfile?.let { profile ->
+            keyManager.hasLocalIdentity(profile.keyAlias) &&
+                runCatching {
+                    MessageDigest.isEqual(
+                        keyManager.getPublicKeyEncoded(profile.keyAlias),
+                        decoded.publicKey
+                    )
+                }.getOrDefault(false)
+        } ?: false
 
         return BackupVerification(
             profileName = decoded.profile.name,
