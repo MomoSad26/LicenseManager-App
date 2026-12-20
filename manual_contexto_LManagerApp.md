@@ -1,12 +1,12 @@
 # Manual de contexto — LManager
 
-> Documento de referencia del emisor de licencias. Describe el código y las decisiones vigentes en la rama de trabajo indicada, no funciones futuras.
+> Documento de referencia del emisor de licencias. Describe el código y las decisiones vigentes integradas en la rama principal `main`.
 >
 > **Fecha de actualización:** 20 de diciembre de 2026  
 > **Repositorio:** [MomoSad26/LicenseManager-App](https://github.com/MomoSad26/LicenseManager-App) (privado)  
 > **Rama principal:** main  
-> **Rama de trabajo de la arquitectura v2:** feature/license-v2-root-chain  
-> **Pull request:** [#1 — Implement license v2 with root-certified issuer identities](https://github.com/MomoSad26/LicenseManager-App/pull/1)
+> **Rama de origen de la arquitectura v2:** feature/license-v2-root-chain (integrada en main)  
+> **Pull request integrado:** [#1 — Implement license v2 with root-certified issuer identities](https://github.com/MomoSad26/LicenseManager-App/pull/1) (fusionado el 20 de diciembre de 2026)
 
 ---
 
@@ -20,15 +20,15 @@ La herramienta privada Probador de licencias comprueba el intercambio de licenci
 
 ## 2. Estado de integración y validación
 
-Los cambios de la arquitectura v2 están preparados en la rama feature/license-v2-root-chain; no confundirlos con una versión ya integrada en main.
+La arquitectura de licencias v2 está integrada en `main` mediante el pull request #1. La rama `feature/license-v2-root-chain` queda como rama de origen y conserva el historial de desarrollo.
 
-- Pull request: [#1](https://github.com/MomoSad26/LicenseManager-App/pull/1), abierto.
-- La rama contiene cambios frente a main; consultar [comparación de ramas](https://github.com/MomoSad26/LicenseManager-App/compare/main...feature/license-v2-root-chain) para el conteo actualizado.
+- Pull request: [#1](https://github.com/MomoSad26/LicenseManager-App/pull/1), cerrado y fusionado en `main` el 20 de diciembre de 2026.
+- `main` contiene la arquitectura v2 completa. La integración se realizó mediante un merge commit; la rama de origen no se eliminó.
 - Compilación de validación PR: [GitHub Actions run 50675964039](https://github.com/MomoSad26/LicenseManager-App/actions/runs/50675964039), **correcta** (APK Debug compilado).
 - El workflow de PR comprueba compilación Debug. No comprueba por sí solo la firma Release ni las pruebas físicas de Android.
-- Última compilación funcional exitosa antes del cambio documental: [run 50675964039](https://github.com/MomoSad26/LicenseManager-App/actions/runs/50675964039). La nueva ejecución disparada al actualizar este manual es [run 50681171040](https://github.com/MomoSad26/LicenseManager-App/actions/runs/50681171040); consultar GitHub para su estado más reciente.
+- Validación de CI del commit integrado: [GitHub Actions run 50681272987](https://github.com/MomoSad26/LicenseManager-App/actions/runs/50681272987), **correcta** (APK Debug compilado).
 - No se ha confirmado todavía una prueba de extremo a extremo en teléfono de emisión de LManager → importación en Probador.
-- No se debe declarar el cambio integrado en main hasta que el pull request se fusione.
+- La compilación correcta no sustituye las pruebas funcionales en un teléfono ni la comprobación de restauración del respaldo completo después de reinstalar.
 
 ## 3. Configuración del proyecto
 
@@ -359,4 +359,4 @@ Aunque la compilación Debug de License Manager para el PR fue correcta, todaví
 
 ---
 
-**Regla para futuras sesiones:** revisar primero el código y el estado actual de las ramas en GitHub. Este manual describe la rama v2 indicada arriba. Si los cambios se fusionan a main, actualizar el estado de integración y los enlaces. No marcar como probadas funciones que solo han sido compiladas.
+**Regla para futuras sesiones:** revisar primero el código y el estado actual de las ramas en GitHub. La arquitectura v2 descrita en este manual ya está integrada en `main` mediante el PR #1. La rama feature indicada arriba es la rama de origen de esa integración. No marcar como probadas funciones que solo han sido compiladas.
