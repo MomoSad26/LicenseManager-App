@@ -42,6 +42,12 @@ interface LicenseDao {
     @Query("SELECT * FROM app_profiles ORDER BY createdAt DESC")
     fun observeApps(): Flow<List<AppProfileEntity>>
 
+    @Query("DELETE FROM app_profiles WHERE id = :id")
+    suspend fun deleteApp(id: String)
+
+    @Query("SELECT * FROM issued_licenses ORDER BY issuedAt DESC")
+    fun observeAllLicenses(): Flow<List<IssuedLicenseEntity>>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertApp(profile: AppProfileEntity)
 
