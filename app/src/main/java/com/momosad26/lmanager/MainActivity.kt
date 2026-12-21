@@ -11,6 +11,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,7 +37,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -80,7 +82,6 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -266,10 +267,9 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
     }
 
     val selectedProfile = profiles.firstOrNull { it.id == selectedProfileId }
-    val licenses by remember(selectedProfileId) {
-        selectedProfileId?.let { dao.observeLicensesForApp(it) }
-            ?: flowOf<List<IssuedLicenseEntity>>(emptyList())
-    }.collectAsState(initial = emptyList())
+    var historyProfileId by remember { mutableStateOf<String?>(null) }
+    val licenses by remember { dao.observeAllLicenses() }.collectAsState(initial = emptyList())
+    LaunchedEffect(selectedProfileId) { generatedLicense = null }
 
     Scaffold(
         topBar = {
@@ -319,7 +319,20 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                             .onFailure { notice = it.message ?: "No se pudo exportar la clave raíz." }
                     },
                     onAdd = { showCreateDialog = true },
-                    onSelect = { selectedProfileId = it.id },
+                    onSelect = { selectedProfileId = it.id; selectedTab = LManagerTab.ISSUE },
+                    onDelete = { profile ->
+                        busy = true
+                        scope.launch {
+                            runCatching { withContext(Dispatchers.IO) { dao.deleteApp(profile.id) } }
+                                .onSuccess {
+                                    if (historyProfileId == profile.id) historyProfileId = null
+                                    if (selectedProfileId == profile.id) selectedProfileId = null
+                                    generatedLicense = null
+                                    notice = "Aplicación eliminada del catálogo. Se conserva el historial y la clave local."
+                                }.onFailure { notice = it.message ?: "No se pudo eliminar la aplicación." }
+                            busy = false
+                        }
+                    },
                     onExportKey = { profile ->
                         runCatching { keyManager.exportPublicKeyPem(profile.keyAlias) }
                             .onSuccess { shareText(context, "Clave pública de ${profile.name}", it) }
@@ -399,9 +412,9 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                 )
                 LManagerTab.HISTORY -> HistoryScreen(
                     profiles = profiles,
-                    selectedProfileId = selectedProfileId,
-                    onSelectProfile = { selectedProfileId = it },
-                    licenses = licenses,
+                    selectedProfileId = historyProfileId,
+                    onSelectProfile = { historyProfileId = it },
+                    licenses = if (historyProfileId == null) licenses else licenses.filter { it.appId == historyProfileId },
                     onShare = { shareLicenseFile(context, it) },
                     onCopy = {
                         copyText(context, "LManager license", it.licenseJson)
@@ -555,85 +568,100 @@ private fun AppsScreen(
     onExportRootKey: () -> Unit,
     onAdd: () -> Unit,
     onSelect: (AppProfileEntity) -> Unit,
+    onDelete: (AppProfileEntity) -> Unit,
     onExportKey: (AppProfileEntity) -> Unit,
     onCreateBackup: (AppProfileEntity) -> Unit,
     onVerifyBackup: (AppProfileEntity) -> Unit,
     onRestoreBackup: () -> Unit,
     onCreateFullBackup: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically) {
-            Column {
+    var deleting by remember { mutableStateOf<AppProfileEntity?>(null) }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Tus aplicaciones", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text("${profiles.size} registradas", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Button(onClick = onAdd) {
-                    Icon(Icons.Default.Add, contentDescription = null)
-                    Text(" Añadir")
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    TextButton(onClick = onExportRootKey) { Text("Crear / exportar clave raíz pública") }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                Button(onClick = onAdd, modifier = Modifier.fillMaxWidth()) { Text("Añadir aplicación") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = onCreateFullBackup) { Text("Respaldo completo") }
-                    TextButton(onClick = onRestoreBackup) { Text("Restaurar respaldo") }
+                    TextButton(onClick = onRestoreBackup) { Text("Restaurar") }
                 }
+                TextButton(onClick = onExportRootKey) { Text("Crear / exportar clave raíz pública") }
+                HorizontalDivider()
             }
         }
-        Text(
-            "Las licencias v2 incluyen la clave pública de emisión y un certificado firmado por la autoridad raíz. Fija la clave raíz pública en cada aplicación cliente y conserva siempre un respaldo completo cifrado.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.error
-        )
         if (profiles.isEmpty()) {
-            EmptyState("Comienza creando tu primera aplicación",
-                "Cada aplicación tendrá una clave de firma independiente y su historial.")
-        } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(profiles, key = { it.id }) { profile ->
-                    Card(Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Apps, contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary)
-                                Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                                    Text(profile.name, fontWeight = FontWeight.SemiBold,
-                                        style = MaterialTheme.typography.titleMedium)
-                                    Text(profile.packageId, style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Icon(Icons.Default.Verified, contentDescription = "Clave creada",
-                                    tint = MaterialTheme.colorScheme.primary)
-                            }
-                            HorizontalDivider()
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = { onSelect(profile) }) { Text("Seleccionar") }
-                                TextButton(onClick = { onExportKey(profile) }) {
-                                    Icon(Icons.Default.Key, contentDescription = null)
-                                    Text(" Clave de emisión")
-                                }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = { onCreateBackup(profile) }) {
-                                    Text("Crear respaldo")
-                                }
-                                TextButton(onClick = { onVerifyBackup(profile) }) {
-                                    Text("Verificar respaldo")
-                                }
+            item { EmptyState("Sin aplicaciones", "Añade una aplicación para comenzar.") }
+        }
+        items(profiles, key = { it.id }) { profile ->
+            var expanded by remember { mutableStateOf(false) }
+            Card(Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Apps, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                            Text(profile.name, fontWeight = FontWeight.SemiBold)
+                            Text(profile.packageId, style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Box {
+                            TextButton(onClick = { expanded = true }) { Text("Opciones") }
+                            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                                DropdownMenuItem(text = { Text("Emitir licencia") }, onClick = { expanded = false; onSelect(profile) })
+                                DropdownMenuItem(text = { Text("Clave pública de emisión") }, onClick = { expanded = false; onExportKey(profile) })
+                                DropdownMenuItem(text = { Text("Crear respaldo") }, onClick = { expanded = false; onCreateBackup(profile) })
+                                DropdownMenuItem(text = { Text("Verificar respaldo") }, onClick = { expanded = false; onVerifyBackup(profile) })
+                                DropdownMenuItem(text = { Text("Eliminar aplicación", color = MaterialTheme.colorScheme.error) },
+                                    onClick = { expanded = false; deleting = profile })
                             }
                         }
                     }
                 }
             }
         }
-        Text(
-            "El respaldo completo cifrado incluye todas las claves de las aplicaciones y la autoridad raíz. Es imprescindible conservarlo para reinstalar LManager sin cambiar la identidad que reconocen tus aplicaciones cliente. Los respaldos individuales no sustituyen al respaldo completo para recuperar la autoridad raíz.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+        item {
+            Text("El respaldo completo incluye las identidades y la autoridad raíz. Guárdalo fuera del teléfono.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    deleting?.let { profile ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("¿Eliminar ${profile.name}?") },
+            text = { Text("Se quitará del catálogo de emisión. Se conservarán el historial y la clave local. Los próximos respaldos completos omitirán esta aplicación. Guarda un respaldo antes de eliminarla. Las licencias entregadas seguirán siendo válidas.") },
+            confirmButton = { TextButton(onClick = { deleting = null; onDelete(profile) }) {
+                Text("Eliminar", color = MaterialTheme.colorScheme.error)
+            } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancelar") } }
         )
+    }
+}
+
+@Composable
+private fun ProfileDropdown(
+    label: String,
+    profiles: List<AppProfileEntity>,
+    selectedId: String?,
+    onSelect: (String?) -> Unit,
+    allowAll: Boolean = false
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        androidx.compose.material3.OutlinedButton(
+            onClick = { expanded = true }, modifier = Modifier.fillMaxWidth(),
+            enabled = profiles.isNotEmpty() || allowAll
+        ) {
+            Text("$label: ${profiles.firstOrNull { it.id == selectedId }?.name ?: if (allowAll) "Todas" else "Seleccionar"} ▾")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            if (allowAll) DropdownMenuItem(text = { Text("Todas las aplicaciones") },
+                onClick = { expanded = false; onSelect(null) })
+            profiles.forEach { profile ->
+                DropdownMenuItem(text = { Text(profile.name) },
+                    onClick = { expanded = false; onSelect(profile.id) })
+            }
+        }
     }
 }
 
@@ -663,18 +691,13 @@ private fun IssueScreen(
             EmptyState("Todavía no hay aplicaciones",
                 "Ve a Aplicaciones y registra el primer producto.")
         } else {
-            Text("Aplicación destino", style = MaterialTheme.typography.labelLarge)
-            profiles.forEach { profile ->
-                FilterChip(
-                    selected = selectedProfileId == profile.id,
-                    onClick = { onSelectProfile(profile.id) },
-                    label = { Text(profile.name) }
-                )
-            }
+            ProfileDropdown("Aplicación destino", profiles, selectedProfileId, { it?.let(onSelectProfile) })
             OutlinedTextField(customerName, onCustomerChange, label = { Text("Nombre del cliente") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true)
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                trailingIcon = { if (customerName.isNotEmpty()) TextButton(onClick = { onCustomerChange("") }) { Text("✕") } })
             OutlinedTextField(deviceCode, onDeviceChange, label = { Text("Código del dispositivo") },
-                modifier = Modifier.fillMaxWidth(), singleLine = true)
+                modifier = Modifier.fillMaxWidth(), singleLine = true,
+                trailingIcon = { if (deviceCode.isNotEmpty()) TextButton(onClick = { onDeviceChange("") }) { Text("✕") } })
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Licencia perpetua", fontWeight = FontWeight.Medium)
@@ -713,7 +736,7 @@ private fun IssueScreen(
 private fun HistoryScreen(
     profiles: List<AppProfileEntity>,
     selectedProfileId: String?,
-    onSelectProfile: (String) -> Unit,
+    onSelectProfile: (String?) -> Unit,
     licenses: List<IssuedLicenseEntity>,
     onShare: (IssuedLicenseEntity) -> Unit,
     onCopy: (IssuedLicenseEntity) -> Unit
@@ -721,13 +744,8 @@ private fun HistoryScreen(
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Historial de licencias", style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.Bold)
-        if (profiles.isEmpty()) {
-            EmptyState("Sin aplicaciones", "Registra una aplicación para comenzar a emitir licencias.")
-        } else {
-            profiles.forEach { profile ->
-                FilterChip(selected = selectedProfileId == profile.id,
-                    onClick = { onSelectProfile(profile.id) }, label = { Text(profile.name) })
-            }
+        ProfileDropdown("Filtrar aplicación", profiles, selectedProfileId, onSelectProfile, allowAll = true)
+        run {
             if (licenses.isEmpty()) {
                 EmptyState("Todavía no hay licencias",
                     "Las licencias emitidas para esta aplicación aparecerán aquí.")
@@ -735,11 +753,14 @@ private fun HistoryScreen(
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(licenses, key = { it.licenseId }) { license ->
                         Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(license.customerName, fontWeight = FontWeight.SemiBold)
-                                Text("Dispositivo: ${license.deviceCode}", style = MaterialTheme.typography.bodySmall)
-                                Text("Emitida: ${formatDate(license.issuedAt)}", style = MaterialTheme.typography.bodySmall)
-                                Text(if (license.isPerpetual) "Perpetua" else "Vence: ${formatDate(license.expiresAt)}",
+                                Text(profiles.firstOrNull { it.id == license.appId }?.name ?: "Aplicación eliminada",
+                                    style = MaterialTheme.typography.labelSmall)
+                                Text(license.deviceCode, style = MaterialTheme.typography.bodySmall, maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                Text("${formatDate(license.issuedAt)} · " +
+                                    if (license.isPerpetual) "Perpetua" else "Vence: ${formatDate(license.expiresAt)}",
                                     style = MaterialTheme.typography.bodySmall)
                                 Row {
                                     TextButton(onClick = { onShare(license) }) { Text("Compartir") }
