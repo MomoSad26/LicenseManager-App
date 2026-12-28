@@ -316,7 +316,7 @@ Una compilación Debug de PR confirma compilación, no firma release ni funciona
 - Los respaldos individuales v1 no cambian.
 - Los respaldos completos v1 siguen siendo restaurables, pero no incluyen raíz.
 - Un respaldo completo v2 es necesario para preservar la autoridad permanente.
-- No hay revocación instantánea ni servidor de validación: la verificación es offline y las decisiones dependen del reloj local del cliente.
+- No hay revocación instantánea ni servidor de validación: la verificación es offline y el cliente aplica la [política del reloj de licencias](android-license-sdk/README.md). Las actualizaciones conservan las firmas v2. El desbloqueo se realiza en el dispositivo sin intervención del emisor.
 - La migración beta anterior de claves Android Keystore no exportables a claves recuperables puede invalidar licencias firmadas con las identidades antiguas. No mezclar ese evento con la renovación de la autoridad raíz.
 
 ## 13. Pruebas pendientes

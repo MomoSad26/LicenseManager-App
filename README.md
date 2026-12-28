@@ -46,3 +46,7 @@ See [docs/FORMATO_RESPALDO.md](docs/FORMATO_RESPALDO.md) for backup formats and 
 ## Build
 
 The GitHub Actions workflow currently supports a manual signed release build. It requires the repository signing secrets documented in `manual_contexto_LManagerApp.md`. The project uses Android Gradle Plugin 8.7.3, Gradle 8.9 and JDK 17.
+
+## Android client integration
+
+Use the [offline license clock](android-license-sdk/README.md) in every Android client. Updating the issuer alone does not update installed clients. The v2 format and signing keys remain compatible.

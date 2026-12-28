@@ -88,3 +88,7 @@ La raíz debe conservarse durante toda la vida de las aplicaciones cliente. Lice
 Los respaldos individuales de perfil no contienen la autoridad raíz. Si se pierde la clave privada raíz y no existe un respaldo completo recuperable, una raíz nueva no será reconocida por aplicaciones que tengan fijada la raíz anterior; esas aplicaciones necesitarán una migración de confianza deliberada.
 
 La clave pública raíz se puede exportar desde LManager y distribuir o fijar dentro del código de las aplicaciones cliente. La clave pública no es secreta; la clave privada raíz sí es crítica.
+
+## Validación temporal en Android
+
+Usar el [reloj de licencias](../android-license-sdk/README.md) para todos los campos temporales y el cálculo de días. El reloj pertenece a la instalación. Su estado nunca se obtiene del archivo .lic. Esta regla mantiene el formato firmado v2.
