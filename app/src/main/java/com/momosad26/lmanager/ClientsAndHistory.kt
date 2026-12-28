@@ -15,6 +15,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -204,6 +206,7 @@ internal fun ClientsScreen(db: LicenseDatabase, people: List<Client>, apps: List
 @Composable
 internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long, mode: Int, change: (Int) -> Unit,
     profiles: List<AppProfileEntity>, selectedProfileId: String?, onSelectProfile: (String?) -> Unit,
+    onTrashed: (String) -> Unit,
     renew: (IssuedLicenseEntity) -> Unit,
     onShare: (IssuedLicenseEntity) -> Unit, onCopy: (IssuedLicenseEntity) -> Unit) {
     val dao = db.licenseDao()
@@ -213,6 +216,28 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
     var page by remember(mode, q, selectedProfileId) { mutableStateOf(0) }
     var picker by remember { mutableStateOf<IssuedLicenseEntity?>(null) }
     var editor by remember { mutableStateOf<IssuedLicenseEntity?>(null) }
+    var pending by remember { mutableStateOf<IssuedLicenseEntity?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    val trash = mode == 3
+    fun move(row: IssuedLicenseEntity, restore: Boolean) {
+        if (saving) return
+        saving = true
+        scope.launch {
+            try {
+                val changed = if (restore) dao.restoreLicense(row.licenseId)
+                    else dao.trashLicense(row.licenseId, System.currentTimeMillis() / 1000L)
+                if (changed == 1) {
+                    if (!restore) onTrashed(row.licenseId)
+                    Toast.makeText(context, if (restore) "Licencia restaurada en el historial"
+                        else "Entrada movida a la papelera", Toast.LENGTH_SHORT).show()
+                }
+            } catch (error: android.database.SQLException) {
+                Toast.makeText(context, "No se pudo actualizar el historial.", Toast.LENGTH_LONG).show()
+            } finally {
+                saving = false
+            }
+        }
+    }
     val filter = q.trim()
     val soon by remember(selectedProfileId, filter, now) {
         dao.count(selectedProfileId, filter, 1, now)
@@ -228,9 +253,17 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
     val byId = remember(people) { people.associateBy { it.id } }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        ProfileDropdown("Aplicación", profiles, selectedProfileId, onSelectProfile, true)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                ProfileDropdown("Aplicación", profiles, selectedProfileId, onSelectProfile, true)
+            }
+            TextButton({ change(if (trash) 0 else 3) }) {
+                Text(if (trash) "‹ Historial" else "Papelera")
+            }
+        }
         SearchField(q) { q = it }
-        Row(Modifier.fillMaxWidth()) {
+        if (trash) Text("Papelera · $count", fontWeight = FontWeight.SemiBold)
+        else Row(Modifier.fillMaxWidth()) {
             listOf("Todas", "Por vencer ($soon)", "Sin vincular").forEachIndexed { index, label ->
                 TextButton({ change(index) }, Modifier.weight(1f),
                     colors = ButtonDefaults.textButtonColors(containerColor =
@@ -242,7 +275,7 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
         if (rows.isEmpty()) Text("Sin licencias para este filtro.")
         key(page, mode, filter, selectedProfileId) {
             LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(rows, key = { it.licenseId }) { row ->
+                items(rows.filter { (it.deletedAt != null) == trash }, key = { it.licenseId }) { row ->
                     val client = row.clientId?.let { byId[it] }
                     val app = row.product(profiles)
                     Card(Modifier.fillMaxWidth()) {
@@ -259,29 +292,42 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
                             Text(app + " · " + row.deviceCode, style = MaterialTheme.typography.bodySmall)
                             Text(formatDate(row.issuedAt) + " → " + formatDate(row.expiresAt),
                                 style = MaterialTheme.typography.bodySmall)
-                            if (mode == 1) {
-                                Text(client?.phone?.ifBlank { null } ?: "Falta teléfono")
-                                row.remindedAt?.let { Text("Último aviso preparado · " + formatDate(it),
-                                    style = MaterialTheme.typography.bodySmall) }
-                                Button(onClick = {
-                                    val stamp = System.currentTimeMillis() / 1000L
-                                    if (client != null && row.days(stamp) in 1L..10L) {
-                                        val remaining = if (row.days(stamp) == 1L) "1 día" else "${row.days(stamp)} días"
-                                        val deadline = if (formatDate(row.expiresAt) == formatDate(stamp)) "hoy" else "el ${formatDate(row.expiresAt)} (en $remaining)"
-                                        val message = "Hola, ${client.name} 👋 Tu licencia de *$app* vence $deadline. ¿Deseas renovarla ahora? " +
-                                            "Responde Sí o No. ¡Gracias!"
-                                        if (openChat(context, client, message)) scope.launch { dao.remind(row.licenseId, stamp) }
+                            if (trash) {
+                                Text("Eliminada el ${formatDate(row.deletedAt)}", style = MaterialTheme.typography.bodySmall)
+                                TextButton(onClick = { move(row, true) }, enabled = !saving) { Text("Restaurar") }
+                            } else {
+                                if (mode == 1) {
+                                    Text(client?.phone?.ifBlank { null } ?: "Falta teléfono")
+                                    row.remindedAt?.let { Text("Último aviso preparado · " + formatDate(it),
+                                        style = MaterialTheme.typography.bodySmall) }
+                                    Button(onClick = {
+                                        val stamp = System.currentTimeMillis() / 1000L
+                                        if (client != null && row.days(stamp) in 1L..10L) {
+                                            val remaining = if (row.days(stamp) == 1L) "1 día" else "${row.days(stamp)} días"
+                                            val deadline = if (formatDate(row.expiresAt) == formatDate(stamp)) "hoy" else "el ${formatDate(row.expiresAt)} (en $remaining)"
+                                            val message = "Hola, ${client.name} 👋 Tu licencia de *$app* vence $deadline. ¿Deseas renovarla ahora? " +
+                                                "Responde Sí o No. ¡Gracias!"
+                                            if (openChat(context, client, message)) scope.launch { dao.remind(row.licenseId, stamp) }
+                                        }
+                                    }, enabled = !client?.phone.isNullOrBlank()) { Text("Recordatorio") }
+                                }
+                                Row {
+                                    TextButton({ onShare(row) }) { Text("Compartir") }
+                                    TextButton({ onCopy(row) }) { Text("Copiar") }
+                                    TextButton({ picker = row }) { Text(if (client == null) "Vincular" else "Cambiar ficha") }
+                                }
+                                if (client == null) TextButton({ editor = row }) { Text("+ Crear cliente y vincular") }
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    if (row.replacedBy == null && !row.isPerpetual && profiles.any { it.id == row.appId }) {
+                                        TextButton({ renew(row) }) { Text("Renovar") }
                                     }
-                                }, enabled = !client?.phone.isNullOrBlank()) { Text("Recordatorio") }
-                            }
-                            Row {
-                                TextButton({ onShare(row) }) { Text("Compartir") }
-                                TextButton({ onCopy(row) }) { Text("Copiar") }
-                                TextButton({ picker = row }) { Text(if (client == null) "Vincular" else "Cambiar ficha") }
-                            }
-                            if (client == null) TextButton({ editor = row }) { Text("+ Crear cliente y vincular") }
-                            if (row.replacedBy == null && !row.isPerpetual && profiles.any { it.id == row.appId }) {
-                                TextButton({ renew(row) }) { Text("Renovar") }
+                                    Spacer(Modifier.weight(1f))
+                                    TextButton(onClick = { pending = row }, enabled = !saving,
+                                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                                        Icon(Icons.Default.DeleteOutline, contentDescription = null)
+                                        Text(" Eliminar")
+                                    }
+                                }
                             }
                         }
                     }
@@ -294,6 +340,27 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
             Text("${page + 1} / $pages · $count")
             TextButton({ page++ }, enabled = page + 1 < pages) { Text("Siguiente ›") }
         }
+    }
+    pending?.let { row ->
+        AlertDialog(
+            onDismissRequest = { pending = null },
+            title = { Text("¿Eliminar del historial?") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(row.customerName + " · " + row.product(profiles), fontWeight = FontWeight.Bold)
+                    Text(row.deviceCode)
+                    Text("Emitida el ${formatDate(row.issuedAt)} · ${row.status(now)}")
+                    Text("La entrada pasará a la papelera y dejará de aparecer en los recordatorios. Puedes restaurarla desde Historial.")
+                    Text("Eliminar esta entrada no revoca la licencia entregada. Se conservan el cliente y el plazo para renovar.")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { pending = null; move(row, false) }, enabled = !saving) {
+                    Text("Eliminar", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton({ pending = null }) { Text("Cancelar") } }
+        )
     }
     picker?.let { row -> ClientPicker(people, { picker = null }) { c ->
         picker = null

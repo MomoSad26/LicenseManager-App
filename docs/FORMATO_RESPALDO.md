@@ -71,3 +71,7 @@ Los respaldos individuales v1 siguen siendo válidos para recuperar una sola ide
 - No compartas un respaldo completo: contiene claves privadas de emisión y de autoridad raíz.
 - La clave raíz pública se puede distribuir a las aplicaciones; la privada nunca debe incluirse en la aplicación cliente.
 - Si se pierden el respaldo completo y su contraseña, no será posible recuperar la raíz anterior.
+
+### Papelera del historial
+
+El campo opcional `deletedAt` conserva la fecha de eliminación en segundos UTC en cada registro de history. La ausencia de este campo en un respaldo v3 anterior indica una entrada visible. La restauración conserva el estado local cuando el identificador ya existe. Las licencias en papelera se incluyen en el respaldo cifrado y siguen aportando su vigencia a las renovaciones.

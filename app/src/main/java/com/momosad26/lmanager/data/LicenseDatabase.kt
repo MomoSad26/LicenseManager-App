@@ -39,7 +39,8 @@ data class IssuedLicenseEntity(
     val licenseJson: String,
     val clientId: String? = null,
     val replacedBy: String? = null,
-    val remindedAt: Long? = null
+    val remindedAt: Long? = null,
+    val deletedAt: Long? = null
 )
 
 @Entity(tableName = "clients")
@@ -58,8 +59,9 @@ private const val FILTER = """
  FROM issued_licenses l LEFT JOIN clients c ON c.id = l.clientId
  WHERE (:app IS NULL OR l.appId = :app)
  AND (instr(lower(l.customerName),lower(:q)) > 0 OR instr(lower(c.name),lower(:q)) > 0 OR instr(c.phone,:q) > 0)
- AND (:mode = 0 OR (:mode = 1 AND l.replacedBy IS NULL AND l.expiresAt > :now
- AND l.expiresAt <= :now + 864000) OR (:mode = 2 AND l.clientId IS NULL))
+ AND ((:mode = 3 AND l.deletedAt IS NOT NULL) OR
+      (l.deletedAt IS NULL AND (:mode = 0 OR (:mode = 1 AND l.replacedBy IS NULL AND l.expiresAt > :now
+ AND l.expiresAt <= :now + 864000) OR (:mode = 2 AND l.clientId IS NULL))))
 """
 
 @Dao
@@ -103,12 +105,19 @@ interface LicenseDao {
     @Query("UPDATE issued_licenses SET remindedAt = :now WHERE licenseId = :id")
     suspend fun remind(id: String, now: Long)
 
-    @Query("SELECT l.*" + FILTER + " ORDER BY CASE WHEN :mode = 1 THEN l.expiresAt END ASC, l.issuedAt DESC, l.licenseId LIMIT 10 OFFSET :skip")
+    @Query("SELECT l.*" + FILTER + " ORDER BY CASE WHEN :mode = 3 THEN l.deletedAt END DESC, CASE WHEN :mode = 1 THEN l.expiresAt END ASC, l.issuedAt DESC, l.licenseId LIMIT 10 OFFSET :skip")
     fun page(app: String?, q: String, mode: Int, now: Long, skip: Int): Flow<List<IssuedLicenseEntity>>
 
     @Query("SELECT count(*)" + FILTER)
     fun count(app: String?, q: String, mode: Int, now: Long): Flow<Int>
 
+    @Query("UPDATE issued_licenses SET deletedAt = :stamp WHERE licenseId = :id AND deletedAt IS NULL")
+    suspend fun trashLicense(id: String, stamp: Long): Int
+
+    @Query("UPDATE issued_licenses SET deletedAt = NULL WHERE licenseId = :id AND deletedAt IS NOT NULL")
+    suspend fun restoreLicense(id: String): Int
+
+    // The client and renewal queries intentionally retain entitlements in the trash.
     @Query("SELECT * FROM issued_licenses WHERE clientId = :id ORDER BY issuedAt DESC")
     fun licenses(id: String): Flow<List<IssuedLicenseEntity>>
 
@@ -138,14 +147,14 @@ interface LicenseDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun restoreApps(profiles: List<AppProfileEntity>)
 
-    @Query("SELECT * FROM issued_licenses WHERE appId = :appId ORDER BY issuedAt DESC")
+    @Query("SELECT * FROM issued_licenses WHERE appId = :appId AND deletedAt IS NULL ORDER BY issuedAt DESC")
     fun observeLicensesForApp(appId: String): Flow<List<IssuedLicenseEntity>>
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertLicense(license: IssuedLicenseEntity)
 }
 
-@Database(entities = [AppProfileEntity::class, IssuedLicenseEntity::class, Client::class, IssueGuard::class], version = 2, exportSchema = false)
+@Database(entities = [AppProfileEntity::class, IssuedLicenseEntity::class, Client::class, IssueGuard::class], version = 3, exportSchema = false)
 abstract class LicenseDatabase : RoomDatabase() {
     abstract fun licenseDao(): LicenseDao
 
@@ -167,6 +176,10 @@ abstract class LicenseDatabase : RoomDatabase() {
                         }
                         db.execSQL("CREATE INDEX index_issued_licenses_clientId ON issued_licenses(clientId)")
                         db.execSQL("CREATE INDEX index_issued_licenses_appId_deviceCode ON issued_licenses(appId, deviceCode)")
+                    }
+                }, object : Migration(2, 3) {
+                    override fun migrate(db: SupportSQLiteDatabase) {
+                        db.execSQL("ALTER TABLE issued_licenses ADD COLUMN deletedAt INTEGER")
                     }
                 }).build().also { INSTANCE = it }
             }

@@ -268,11 +268,11 @@ El respaldo completo no incluye contraseña maestra, preferencias ni credenciale
 - En **Emitir**, la lupa permite elegir una ficha. Escribir o editar el nombre manualmente deja la emisión sin vincular. El teléfono y el identificador interno no se incluyen en el archivo .lic. Tras una emisión correcta hay una espera global de 30 segundos. Puedes copiar y compartir durante la espera.
 - **Historial** muestra diez resultados por página. Filtra por aplicación, nombre o teléfono. **Por vencer** incluye los próximos diez días, en orden de urgencia. El botón **Recordatorio** requiere una ficha con teléfono y prepara el mensaje de WhatsApp. Confirma tú el envío. La fecha de preparación no acredita entrega.
 - Usa **Renovar** para precargar los datos. Revisa la duración antes de firmar. Para el mismo perfil de aplicación y código de dispositivo se toma el mayor vencimiento no sustituido, incluso si el nombre o la ficha cambian. No se suman licencias solapadas entre sí. Antes de firmar comprueba el desglose de días pendientes y nuevos. Si falta historial, recupera el respaldo completo v3 antes de renovar. Si sigue vigente, los días se añaden al vencimiento anterior. Si ya venció, se cuentan desde ahora. La fecha de emisión sigue siendo la real y durationDays refleja el plazo añadido. Las anteriores vigentes de esa instalación se conservan como renovadas y deja de generar avisos. Entrega el nuevo archivo al cliente para que lo importe. LManager no revoca archivos ya entregados.
-- La base Room migra de 1 a 2 conservando las licencias originales. Crea un **Respaldo completo v3** nuevo después de actualizar y guarda el archivo y su contraseña por separado. Las copias previas no contienen la agenda ni el historial.
+- La base Room migra de 1 o 2 a 3 conservando las licencias originales. Crea un **Respaldo completo v3** nuevo después de actualizar y guarda el archivo y su contraseña por separado. Las copias previas no contienen la agenda ni el historial.
 
 ## 9. Modelo de datos Room
 
-Base local lmanager.db v2. Client se guarda en clients. IssueGuard en issue_guard controla la pausa entre firmas. issued_licenses incorpora clientId, replacedBy y remindedAt opcionales. Las copias completas v1 y v2 se siguen admitiendo.
+Base local lmanager.db v3. Client se guarda en clients. IssueGuard en issue_guard controla la pausa entre firmas. issued_licenses incorpora clientId, replacedBy, remindedAt y deletedAt opcionales. Las copias completas v1 y v2 se siguen admitiendo.
 
 ### AppProfileEntity — app_profiles
 
@@ -371,3 +371,11 @@ Aunque la compilación Debug de License Manager para el PR fue correcta, todaví
 ---
 
 **Regla para futuras sesiones:** revisar primero el código y el estado actual de las ramas en GitHub. La arquitectura v2 descrita en este manual ya está integrada en `main` mediante el PR #1. La rama feature indicada arriba es la rama de origen de esa integración. No marcar como probadas funciones que solo han sido compiladas.
+
+## Eliminar una entrada del historial · 1.2.2
+
+En **Historial**, pulsa **Eliminar** en la licencia y revisa el cliente, la aplicación, el dispositivo y la emisión antes de confirmar. Solo se mueve esa entrada. Sale de **Todas**, **Por vencer** y **Sin vincular** y deja de generar recordatorios. Para recuperarla, abre **Historial → Papelera → Restaurar**. Se aplican los filtros de nombre, teléfono y aplicación. Si no la encuentras, borra la búsqueda y selecciona todas las aplicaciones.
+
+El borrado es reversible. La ficha del cliente conserva la información de vigencia. El archivo entregado sigue funcionando y los días pendientes siguen contando cuando vuelvas a emitir para la misma aplicación y dispositivo. No utilices la papelera para anular una emisión equivocada o revocar una licencia. Restaurar tampoco amplía el plazo ni vuelve a activar una emisión sustituida.
+
+Los respaldos completos nuevos incluyen la papelera. Al reinstalar con un respaldo anterior a la eliminación, la entrada puede aparecer de nuevo. Al combinar datos, prevalece el estado local de cada licencia ya existente.

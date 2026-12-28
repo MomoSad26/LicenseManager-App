@@ -78,7 +78,7 @@ class FullBackupManager(private val keyManager: SigningKeyManager) {
                         .put("issuedAt", it.issuedAt).put("expiresAt", it.expiresAt)
                         .put("isPerpetual", it.isPerpetual).put("licenseJson", it.licenseJson)
                         .put("clientId", it.clientId).put("replacedBy", it.replacedBy)
-                        .put("remindedAt", it.remindedAt))
+                        .put("remindedAt", it.remindedAt).put("deletedAt", it.deletedAt))
                 }
             })
             .put("rootAuthority", root)
@@ -219,7 +219,8 @@ class FullBackupManager(private val keyManager: SigningKeyManager) {
                     row.getString("deviceCode"), row.getLong("issuedAt"),
                     if (row.isNull("expiresAt")) null else row.getLong("expiresAt"),
                     row.getBoolean("isPerpetual"), json, client, row.optString("replacedBy").ifBlank { null },
-                    if (row.isNull("remindedAt")) null else row.getLong("remindedAt")))
+                    if (row.isNull("remindedAt")) null else row.getLong("remindedAt"),
+                    if (row.isNull("deletedAt")) null else row.getLong("deletedAt")))
             }
             require(history.distinctBy { it.licenseId }.size == history.size)
         }

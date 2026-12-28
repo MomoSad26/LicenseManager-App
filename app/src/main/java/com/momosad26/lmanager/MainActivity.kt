@@ -490,6 +490,10 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                 )
                 LManagerTab.HISTORY -> LicenseHistory(
                     db = database, people = people, now = now, mode = historyMode, change = { historyMode = it },
+                    onTrashed = { id ->
+                        if (generatedLicense?.licenseId == id) generatedLicense = null
+                        notice = null
+                    },
                     renew = { row ->
                         val linked = people.find { it.id == row.clientId }
                         selectedProfileId = row.appId
