@@ -1,6 +1,6 @@
 # PROMPT MAESTRO — INTEGRACIÓN OBLIGATORIA DE LICENCIAS LMANAGER
 
-**Versión 2.0 — Protección contra manipulación de fecha y hora**
+**Versión 2.2 — Activación, protección del reloj y renovación sin pérdida de días**
 
 Quiero que esta aplicación incluya un sistema de licencias obligatorio, integrado desde el principio, compatible con mi infraestructura existente de LManager.
 
@@ -53,7 +53,7 @@ Ten presente que es una herramienta privada de pruebas. Las aplicaciones comerci
 
 https://github.com/MomoSad26/RemesasconLicencia
 
-Nombre de la aplicación: RemLicenciada.
+Nombre actual de la aplicación: Remesa Pro (antes RemLicenciada). El repositorio sigue siendo RemesasconLicencia.
 
 Utiliza este repositorio como modelo principal de integración del sistema de licencias en una aplicación real.
 
@@ -75,6 +75,8 @@ Revisa especialmente:
 ### 5. SEGUNDA APLICACIÓN COMERCIAL DE REFERENCIA
 
 https://github.com/MomoSad26/EntreguitaApp
+
+Para la renovación desde Ajustes usa Entreguita como referencia principal. Revisa también LicenseRenewal.java, js/app.js y styles.css. No presupongas que Remesa Pro ya incluye este procedimiento.
 
 Utiliza este repositorio como segunda referencia para contrastar la integración en otra aplicación comercial con arquitectura e interfaz diferentes.
 
@@ -170,7 +172,7 @@ Puedo proporcionarlos mediante el archivo o contenido generado por la opción de
 
 Comprueba que la huella de la clave pública coincida con el identificador configurado.
 
-Siempre que sea compatible con la arquitectura, utiliza la configuración de compilación y las variables del repositorio siguiendo el modelo de RemLicenciada.
+Siempre que sea compatible con la arquitectura, utiliza la configuración de compilación y las variables del repositorio siguiendo el modelo de Remesa Pro.
 
 Variables de referencia:
 
@@ -196,7 +198,7 @@ La compilación comercial debe detectar una configuración de raíz incompleta o
 
 Genera un código único y suficientemente aleatorio para identificar esta instalación de la aplicación.
 
-Utiliza el mismo principio empleado por RemLicenciada y Entreguita.
+Utiliza el mismo principio empleado por Remesa Pro y Entreguita.
 
 El código deberá:
 
@@ -239,7 +241,7 @@ Utiliza:
 
 La pantalla de activación debe parecer una parte natural de la aplicación.
 
-No copies literalmente la interfaz de RemLicenciada o Entreguita si la nueva aplicación tiene otro diseño.
+No copies literalmente la interfaz de Remesa Pro o Entreguita si la nueva aplicación tiene otro diseño.
 
 La pantalla debe ser profesional, organizada, compacta, intuitiva y adaptable a diferentes tamaños de pantalla.
 
@@ -613,6 +615,23 @@ No duplicar el cálculo utilizando directamente la fecha manipulable del teléfo
 
 Nunca mostrar claves privadas, secretos o información criptográfica innecesaria al usuario.
 
+### 16.1. Orden y presentación de la tarjeta
+
+En **Ajustes → Mi licencia**, presenta primero el título, inmediatamente debajo el código del dispositivo y después el estado de la licencia. El código debe ser completo, seleccionable, de solo lectura y legible incluso en pantallas estrechas. Añade un botón accesible **📋 Copiar** junto al código. Copia la cadena íntegra, sin etiquetas ni saltos de línea, y confirma la acción visualmente. Mantén este acceso para licencias permanentes y en la pantalla de licencia vencida.
+
+Muestra el titular, el tipo, la fecha de emisión, la activación local si se conoce, el vencimiento y los días restantes. No inventes una fecha de activación para instalaciones antiguas. Ofrece **Renovar licencia** durante toda la vigencia de las licencias temporales. Adapta el diseño a los colores, tamaños de pantalla y modos claro y oscuro de la aplicación.
+
+| Estado | Indicador y comportamiento |
+|---|---|
+| Más de 10 días | Verde, activa |
+| De 6 a 10 días | Amarillo, próxima a vencer |
+| De 1 a 5 días | Naranja, renovación recomendada |
+| Vence hoy | Rojo, el mensaje de hoy tiene prioridad mientras la licencia sea válida |
+| Vencida | Acceso comercial bloqueado, código y opciones de renovación en la activación |
+| Permanente | Azul, sin vencimiento, sin botón de renovación ni avisos |
+
+Acompaña los colores con texto. Usa la hora efectiva del verificador para decidir la vigencia y la fecha local solo para presentarla.
+
 ## 17. RENOVACIÓN DE LICENCIAS
 
 Permitir renovar la licencia desde Ajustes y desde la pantalla de licencia vencida.
@@ -631,6 +650,84 @@ Si falla la renovación, conservar la licencia anterior y su vigencia restante.
 No permitir que reimportar la misma licencia reinicie su duración.
 
 No permitir que una renovación elimine por sí sola un bloqueo temporal de seguridad.
+
+### 17.1. Ventana de renovación
+
+Al pulsar **Renovar licencia**, muestra el vencimiento actual y los días restantes. Explica que LManager permite conservar el tiempo pendiente al tramitar una renovación anticipada. Ofrece las siguientes acciones:
+
+1. **Solicitar renovación por WhatsApp**. Abre el chat del contacto oficial del apartado 8 con el texto preparado. El cliente confirma el envío. Si no puede abrirse, permite copiar la solicitud.
+2. **Pegar nueva licencia**. Muestra un campo multilínea para el JSON completo, una X para vaciarlo, **Pegar desde el portapapeles**, **Validar y renovar licencia** y **Cancelar**. Lee el portapapeles solo a petición del usuario.
+3. **Importar archivo .lic**. Usa el selector nativo, limita la lectura a 256 KiB y aplica el mismo límite y verificador que para el texto.
+4. **Cancelar**. Cierra la ventana y conserva el estado de la aplicación.
+
+Mensaje propuesto, sustituyendo todos los campos por los datos reales de esta aplicación:
+
+> Hola, deseo renovar mi licencia de [Aplicación].
+>
+> Cliente: [Titular]  
+> Aplicación: [Nombre comercial]  
+> Package ID: [Package ID]  
+> Código del dispositivo: [Código completo]  
+> Vencimiento: [DD/MM/AAAA]  
+> Días restantes: [Cantidad]
+>
+> ¿Me puede indicar cómo proceder con la renovación?
+
+El cliente también puede copiar su código, enviarlo por su cuenta y pegar después la respuesta del emisor. La activación por texto o archivo debe funcionar offline sin depender de WhatsApp.
+
+### 17.2. Sustitución segura y confirmación
+
+- Ejecuta la verificación v2 completa y el control temporal antes de guardar. Utiliza la misma capa nativa que en la activación inicial. Evita escrituras simultáneas.
+- Cuando ya haya una licencia temporal vigente, aplica la comprobación del apartado 17.4 antes de sustituirla por otra temporal. Un vencimiento posterior por sí solo es insuficiente.
+- Acepta una permanente válida en sustitución de una temporal. Rechaza la misma licencia, un vencimiento igual o anterior y cualquier reducción de permanente a temporal. Conserva la licencia anterior ante un error.
+- Confirma el guardado antes de anunciar el éxito. Muestra vencimiento anterior, nuevo vencimiento y días restantes, o la condición de permanente. Actualiza Ajustes de inmediato sin reiniciar manualmente ni perder la sesión o los datos.
+- Una licencia vencida solo permite el flujo de activación o renovación. Una anomalía temporal exige primero la recuperación del apartado 12.
+
+### 17.3. Aviso diario durante los últimos diez días
+
+Al abrir o volver a primer plano, si quedan diez días o menos en una licencia temporal válida, presenta un aviso como máximo una vez por día local. Conserva la fecha del último aviso entre cierres y reinicios, fuera de los respaldos comerciales. Abrir el aviso no debe afectar la vigencia.
+
+> **Tu licencia está próxima a vencer**
+>
+> Te quedan [N] días para continuar utilizando [Aplicación]. Puedes solicitar la renovación sin perder el tiempo restante.
+>
+> **Renovar ahora** · **Más tarde**
+
+Usa el singular para un día y «Vence hoy» cuando corresponda. **Renovar ahora** abre el mismo flujo de Ajustes. **Más tarde** cierra el aviso sin bloquear el uso ni repetirlo ese día. Si la nueva licencia supera diez días o es permanente, retira el aviso. No superpongas el recordatorio a una pantalla de bloqueo.
+
+### 17.4. Conservación obligatoria de los días pendientes
+
+**Caso de aceptación obligatorio.** Si quedan 7 días y el cliente compra 20 días adicionales, una renovación correcta importada inmediatamente mostrará **27 días**. Si el nuevo archivo solo otorga 20 días desde la emisión, recházalo y conserva la licencia anterior. La aplicación nunca debe inventar un vencimiento local para compensar una emisión incorrecta.
+
+#### Qué calcula LManager
+
+Consulta el contrato [FORMATO_LICENCIA.md](https://github.com/MomoSad26/LicenseManager-App/blob/main/docs/FORMATO_LICENCIA.md) y la lógica de emisión de LManager 1.2.1 o posterior. Estas reglas describen el comportamiento esperado del emisor. Para integrar una app cliente, mantén los repositorios de referencia en modo de lectura.
+
+- En licencias temporales, `durationDays` representa los días **adicionales** comprados. `issuedAt` es el instante real de emisión. `expiresAt` contiene el vencimiento final firmado. El contrato sigue siendo LMANAGER-LICENSE v2.
+- La vigencia se identifica por el mismo perfil de producto y código de dispositivo. El nombre escrito, el teléfono o la ficha elegida pueden cambiar. No uses esos campos para decidir si se conservan los días.
+- Entre varias emisiones temporales no sustituidas de la misma instalación se elige el mayor vencimiento vigente. No se suman los períodos solapados. No se reduce una licencia permanente a temporal.
+- Con una licencia temporal vigente, la base es su vencimiento. Sin plazo vigente, la base es el instante de emisión. El emisor calcula `expiresAt = base + durationDays × 86400` en segundos UTC.
+- Antes de firmar, el emisor debe permitir comprobar los días pendientes, los adicionales, el total y el vencimiento. Si el cliente tiene una licencia activa y LManager no encuentra plazo pendiente, revisa el perfil, el dispositivo y el historial o respaldo antes de emitir.
+
+#### Qué comprueba la aplicación cliente
+
+Después de validar las firmas, el certificado, la raíz, el producto, el Package ID, el código de dispositivo y el reloj, sigue estos pasos en la capa nativa tanto para texto como para archivo.
+
+1. Lee la licencia guardada y la candidata con la misma hora efectiva protegida. Si el reloj está bloqueado, detén la operación. No borres la licencia guardada.
+2. Para una renovación temporal sobre otra temporal vigente, exige un `durationDays` firmado entero positivo y un `expiresAt` firmado válido. Rechaza campos ausentes, tipos incompatibles y valores que provoquen desbordamiento.
+3. Compara instantes exactos en segundos UTC, sin redondearlos a días ni convertirlos en fechas de calendario. Aplica la siguiente condición con aritmética entera segura.
+
+```text
+nuevoVencimiento > vencimientoActual
+Y
+(nuevoVencimiento - vencimientoActual) DIV 86400 >= durationDays
+```
+
+4. Si falta tiempo, interrumpe la importación antes de escribir. Muestra un mensaje como «La renovación no incluye todos tus días pendientes. Conservamos tu licencia actual. Solicita al emisor que revise el vencimiento». Permite copiar el código del dispositivo y contactar al emisor.
+5. Si se cumple la condición, guarda exactamente la licencia firmada. No sumes días al recibirla. El nuevo vencimiento puede ser mayor que el mínimo si el emisor reconoce tiempo adicional ya concedido.
+6. Para una primera activación o licencia ya vencida, valida la nueva vigencia sin arrastrar tiempo vencido. Para una permanente válida aplica las reglas del apartado 15.
+7. Actualiza la vista con la hora efectiva protegida. Para licencias temporales vigentes muestra `techo((expiresAt − ahoraEfectivo) / 86400)`. Si la importación se retrasa, el tiempo transcurrido se descuenta. No se reinicia el plazo al pegar, reabrir o reinstalar.
+8. Si una versión anterior ya reemplazó la licencia y perdió días, el emisor debe contrastar el historial y emitir únicamente el ajuste necesario para alcanzar la fecha correcta. No otorgues días automáticamente desde la aplicación cliente.
 
 ## 18. PROTECCIÓN DE DATOS Y RESPALDOS
 
@@ -804,6 +901,37 @@ Incluye pruebas de los siguientes escenarios.
 - Restaurar actividades.
 - Abrir archivos y respaldos externos.
 - Intentar acceder directamente a funciones protegidas.
+
+### E. RENOVACIÓN DESDE AJUSTES
+
+- Verificar posición del código, copia completa y confirmación en modo claro y oscuro.
+- Probar la solicitud de WhatsApp y la alternativa sin WhatsApp, sin enviar mensajes reales automáticamente.
+- Probar renovación por texto y por archivo, cancelación, entrada vacía, duplicada, vencimiento igual o menor, permanente y fallo de guardado.
+- Confirmar que la misma instalación conserva sus datos, código, reloj protegido y vigencia tras un error o reinicio.
+- Comprobar que la suma de días se realiza una sola vez, incluida una renovación que cruce el fin de año.
+- Revisar los umbrales de 11, 10, 6, 5 y 1 día, el día del vencimiento y la expiración exacta. Verificar que el aviso aparece una sola vez al día incluso al reabrir, y que desaparece al renovar.
+- Verificar que una licencia permanente muestra el código y oculta renovación y avisos. Probar la recuperación de una vencida sin abrir funciones protegidas antes de validar.
+
+### F. Pruebas obligatorias de conservación de vigencia
+
+Usa un reloj controlado y licencias firmadas con claves de prueba. Ejecuta los casos tanto por texto como por archivo. Sea T el instante de emisión y validación inicial. La licencia actual vence en T + 7 días y la candidata declara 20 días adicionales, salvo indicación contraria.
+
+| Caso | Resultado exigido |
+|---|---|
+| Nueva licencia vence en T + 27 días | Aceptar y mostrar 27 días |
+| Nueva licencia vence en T + 20 días | Rechazar aunque vence después de la anterior. Conservar los 7 días y el JSON original |
+| Nueva licencia vence un segundo antes de T + 27 días | Rechazar incluso si la interfaz redondea a 27 |
+| Nueva licencia válida vence en T + 30 días | Aceptar los 30 días firmados sin añadir otros 7 |
+| Importar en T + 2 días una renovación firmada hasta T + 27 días | Mostrar 25 días |
+| Reimportar la renovación ya aceptada | Mantener el mismo vencimiento sin sumar días |
+| Comprar otros 10 días después de pasar a 27, sin tiempo transcurrido | Mostrar 37 días si el nuevo vencimiento firmado corresponde |
+| Duración ausente, cero, negativa, fraccionaria o fuera de rango en renovación temporal | Rechazar sin sustituir la licencia |
+| Cambiar nombre o ficha conservando producto y dispositivo | Comprobar que el emisor mantiene el plazo y el cliente acepta la renovación correcta |
+| Perfil o dispositivo distinto | Rechazar sin alterar el registro anterior |
+| Licencia anterior vencida y nueva por 20 días desde T | Aceptar y mostrar 20 días |
+| Cerrar y reabrir después de un rechazo | Conservar la licencia original, el reloj protegido y los datos |
+
+Si el entorno no permite ejecutar la prueba entre LManager y la aplicación cliente, indícala como pendiente. Distingue las pruebas del motor comercial de las pruebas del verificador y la renovación.
 
 Realiza las pruebas criptográficas con claves y licencias exclusivamente de prueba, separadas de las de producción.
 
