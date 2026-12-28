@@ -92,3 +92,9 @@ La clave pública raíz se puede exportar desde LManager y distribuir o fijar de
 ## Validación temporal en Android
 
 Usar el [reloj de licencias](../android-license-sdk/README.md) para todos los campos temporales y el cálculo de días. El reloj pertenece a la instalación. Su estado nunca se obtiene del archivo .lic. Esta regla mantiene el formato firmado v2.
+
+## Renovación anticipada
+
+Para una licencia temporal, durationDays expresa los días adicionales comprados. El emisor suma esos días al mayor vencimiento vigente del mismo perfil y dispositivo o al instante actual si ya venció. El nombre y la ficha son editables y no determinan la vigencia. Siete días pendientes más veinte adicionales dan veintisiete días si se importa inmediatamente.
+
+El receptor debe conservar la licencia vigente si el nuevo expiresAt no cubre su vencimiento más durationDays × 86400 segundos. Nunca modificar el vencimiento firmado localmente. Para subsanar una renovación ya importada que perdió tiempo, emitir únicamente el tiempo que falta sobre la última licencia y comprobar la fecha final antes de firmar.

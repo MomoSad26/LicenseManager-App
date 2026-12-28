@@ -311,9 +311,9 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
     }.collectAsState(null)
     val renewal = previous?.takeIf {
         it.appId == selectedProfileId && it.deviceCode == deviceCode.trim() &&
-            it.matchesCustomer(clientId, customerName) && (it.expiresAt ?: 0L) > now
+            !it.isPerpetual && (it.expiresAt ?: 0L) > now
     }
-    LaunchedEffect(selectedProfileId, customerName, deviceCode) { generatedLicense = null }
+    LaunchedEffect(selectedProfileId, customerName, deviceCode, durationText, perpetual) { generatedLicense = null }
 
     Scaffold(
         topBar = {
@@ -414,6 +414,7 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                     pick = { choosing = true },
                     waitSeconds = waitSeconds,
                     renewal = renewal,
+                    now = now,
                     profiles = profiles,
                     selectedProfileId = selectedProfileId,
                     onSelectProfile = { selectedProfileId = it },
@@ -449,9 +450,9 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                                         withContext(Dispatchers.IO) {
                                             database.withTransaction {
                                                 check((dao.guard()?.remaining(boot) ?: 0) == 0) { "Espera 30 segundos entre emisiones." }
-                                                val old = dao.current(profile.id, device)?.takeIf {
-                                                    it.matchesCustomer(personId, name)
-                                                }
+                                                // The bound installation identifies the entitlement. Display names
+                                                // and optional address-book links may change between purchases.
+                                                val old = dao.current(profile.id, device)
                                                 val currentTime = System.currentTimeMillis() / 1000L
                                                 require(old?.isPerpetual != true || forever) {
                                                     "Este cliente ya tiene una licencia permanente para este dispositivo."
@@ -461,7 +462,7 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                                                     keyManager, carry).copy(clientId = personId)
                                                 dao.insertLicense(signed)
                                                 if (old != null && (carry != null || old.isPerpetual)) {
-                                                    check(dao.supersede(old.licenseId, signed.licenseId) == 1)
+                                                    check(dao.supersedeActive(profile.id, device, signed.licenseId, currentTime) > 0)
                                                 }
                                                 dao.saveGuard(IssueGuard(boot = boot, elapsed = android.os.SystemClock.elapsedRealtime(),
                                                     wall = System.currentTimeMillis()))
@@ -768,6 +769,7 @@ private fun IssueScreen(
     pick: () -> Unit,
     waitSeconds: Int,
     renewal: IssuedLicenseEntity?,
+    now: Long,
     profiles: List<AppProfileEntity>,
     selectedProfileId: String?,
     onSelectProfile: (String) -> Unit,
@@ -816,9 +818,19 @@ private fun IssueScreen(
                 OutlinedTextField(durationText, onDurationChange, label = { Text("Duración en días") },
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
             }
-            if (!perpetual && renewal != null) {
-                Text("Renovación anticipada · los días se sumarán al vencimiento del ${formatDate(renewal.expiresAt)}.",
-                    color = MaterialTheme.colorScheme.primary)
+            if (!perpetual && generatedLicense == null && deviceCode.isNotBlank()) {
+                val until = renewal?.expiresAt
+                val extra = durationText.toLongOrNull() ?: 0L
+                if (renewal != null && until != null && until > now) {
+                    val left = (until - now + 86399L) / 86400L
+                    Text("Renovación · ${renewal.customerName} · vence el ${formatDate(until)}",
+                        fontWeight = FontWeight.Medium)
+                    Text("$left días pendientes + $extra nuevos = ${left + extra} días · hasta ${formatDate(until + extra * 86400L)}",
+                        color = MaterialTheme.colorScheme.primary)
+                } else {
+                    Text("Sin plazo temporal vigente en este historial. Si estás renovando, revisa la aplicación y el código antes de firmar.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
             }
             Button(onClick = onGenerate, enabled = !busy && waitSeconds == 0, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.Verified, contentDescription = null)
@@ -833,7 +845,7 @@ private fun IssueScreen(
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Licencia generada", fontWeight = FontWeight.Bold)
                         Text("ID: ${license.licenseId}", style = MaterialTheme.typography.bodySmall)
-                        Text(if (license.isPerpetual) "Perpetua" else "Vence: ${formatDate(license.expiresAt)}")
+                        Text(if (license.isPerpetual) "Perpetua" else "Vence: ${formatDate(license.expiresAt)} · ${((license.expiresAt ?: now) - now + 86399L).coerceAtLeast(0L) / 86400L} días restantes")
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { onShare(license) }) { Text("Compartir .lic") }
                             TextButton(onClick = { onCopy(license) }) { Text("Copiar") }
@@ -845,10 +857,6 @@ private fun IssueScreen(
         Spacer(Modifier.height(12.dp))
     }
 }
-
-private fun IssuedLicenseEntity.matchesCustomer(id: String?, name: String): Boolean =
-    if (clientId != null && id != null) clientId == id
-    else customerName.trim().equals(name.trim(), ignoreCase = true)
 
 @Composable
 private fun CreateAppDialog(onDismiss: () -> Unit, onCreate: (String, String) -> Unit) {

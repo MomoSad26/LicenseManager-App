@@ -112,14 +112,16 @@ interface LicenseDao {
     @Query("SELECT * FROM issued_licenses WHERE clientId = :id ORDER BY issuedAt DESC")
     fun licenses(id: String): Flow<List<IssuedLicenseEntity>>
 
-    @Query("SELECT * FROM issued_licenses WHERE appId = :app AND deviceCode = :device AND replacedBy IS NULL ORDER BY issuedAt DESC, licenseId DESC LIMIT 1")
+    @Query("SELECT * FROM issued_licenses WHERE appId = :app AND deviceCode = :device AND replacedBy IS NULL ORDER BY isPerpetual DESC, expiresAt DESC, issuedAt DESC, licenseId DESC LIMIT 1")
     fun latest(app: String, device: String): Flow<IssuedLicenseEntity?>
 
-    @Query("SELECT * FROM issued_licenses WHERE appId = :app AND deviceCode = :device AND replacedBy IS NULL ORDER BY issuedAt DESC, licenseId DESC LIMIT 1")
+    @Query("SELECT * FROM issued_licenses WHERE appId = :app AND deviceCode = :device AND replacedBy IS NULL ORDER BY isPerpetual DESC, expiresAt DESC, issuedAt DESC, licenseId DESC LIMIT 1")
     suspend fun current(app: String, device: String): IssuedLicenseEntity?
 
-    @Query("UPDATE issued_licenses SET replacedBy = :next WHERE licenseId = :old AND replacedBy IS NULL")
-    suspend fun supersede(old: String, next: String): Int
+    @Query("""UPDATE issued_licenses SET replacedBy = :next
+        WHERE appId = :app AND deviceCode = :device AND replacedBy IS NULL
+          AND licenseId != :next AND (isPerpetual = 1 OR expiresAt > :now)""")
+    suspend fun supersedeActive(app: String, device: String, next: String, now: Long): Int
 
     @Query("SELECT * FROM issue_guard WHERE id = 1")
     suspend fun guard(): IssueGuard?
