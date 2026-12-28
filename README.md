@@ -50,3 +50,5 @@ The GitHub Actions workflow currently supports a manual signed release build. It
 ## Android client integration
 
 Use the [offline license clock](android-license-sdk/README.md) in every Android client. Updating the issuer alone does not update installed clients. The v2 format and signing keys remain compatible.
+
+Para integrar LManager en una nueva aplicación, consulta el [prompt maestro de integración de licencias](docs/PROMPT_MAESTRO_INTEGRACION_LICENCIAS.md).
