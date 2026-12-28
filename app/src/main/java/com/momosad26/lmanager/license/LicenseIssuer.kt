@@ -20,7 +20,8 @@ object LicenseIssuer {
         deviceCode: String,
         durationDays: Int?,
         perpetual: Boolean,
-        keyManager: SigningKeyManager
+        keyManager: SigningKeyManager,
+        carryUntil: Long? = null
     ): IssuedLicenseEntity {
         require(customerName.isNotBlank()) { "Escribe el nombre del cliente." }
         require(deviceCode.isNotBlank()) { "Escribe el código del dispositivo." }
@@ -29,7 +30,7 @@ object LicenseIssuer {
         }
 
         val now = System.currentTimeMillis() / 1000L
-        val expiresAt = if (perpetual) null else now + requireNotNull(durationDays).toLong() * SECONDS_PER_DAY
+        val expiresAt = if (perpetual) null else maxOf(now, carryUntil ?: now) + requireNotNull(durationDays).toLong() * SECONDS_PER_DAY
         val licenseId = UUID.randomUUID().toString()
         val authority = RootAuthorityManager(keyManager)
         val issuerCertificate = authority.createIssuerCertificate(profile, now)

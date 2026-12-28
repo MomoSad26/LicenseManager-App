@@ -14,10 +14,11 @@ Los respaldos individuales conservan el formato `LMANAGER-IDENTITY-BACKUP` v1. C
 
 La autoridad raíz no se incluye en un respaldo individual.
 
-## Respaldo completo v2 (recomendado)
+## Respaldo completo v3 (recomendado)
 
-El respaldo completo usa el formato `LMANAGER-FULL-BACKUP`, versión 2, y contiene en un único archivo cifrado:
+El respaldo completo usa el formato `LMANAGER-FULL-BACKUP`, versión 3, y contiene en un único archivo cifrado:
 
+- Clientes con teléfonos opcionales, historial íntegro de licencias, vínculos, sustituciones y última preparación de recordatorio.
 - Todos los perfiles de aplicaciones registrados.
 - La clave privada y pública de emisión de cada perfil.
 - La identidad de la autoridad raíz (clave privada PKCS#8, clave pública SPKI y huella).
@@ -37,7 +38,7 @@ Parámetros criptográficos:
 | Contraseña | mínimo 12 caracteres |
 | Tamaño máximo | 10 MiB |
 
-El AAD es `LMANAGER-FULL-BACKUP|2|PBKDF2WithHmacSHA256|600000|AES-256-GCM`.
+El AAD es `LMANAGER-FULL-BACKUP|3|PBKDF2WithHmacSHA256|600000|AES-256-GCM`.
 
 Antes de restaurar, LManager descifra el contenido, valida los perfiles y Package IDs, verifica todas las parejas privada/pública ECDSA P-256 y comprueba que la huella de la autoridad raíz corresponda a su clave pública. Solo después importa las identidades.
 
@@ -55,7 +56,11 @@ Restaurar este respaldo completo permite que LManager vuelva a emitir licencias 
 
 ### Compatibilidad
 
-LManager continúa aceptando respaldos completos v1. Estos contienen perfiles e identidades de emisión, pero no la autoridad raíz. Si se restaura un respaldo v1, no se recupera la raíz anterior; para mantener la confianza de clientes existentes se necesita un respaldo completo v2 de la instalación que creó la raíz.
+La versión 3 añade los arreglos clients e history al contenido cifrado. La versión 2 sigue siendo válida para recuperar raíz y perfiles. Las versiones 1 y 2 no traen agenda ni historial. Cada versión usa su propio número en el AAD. Para abrir v3 usa LManager 1.2.0 o posterior.
+
+Al importar se conservan los clientes y licencias locales con el mismo identificador y se agregan los registros ausentes. No se fusionan personas por nombre. Los perfiles con el mismo identificador se reemplazan. La escritura de Room es transaccional, aunque la importación de claves ocurre por separado. La espera temporal de emisión y la contraseña maestra no se transfieren.
+
+LManager continúa aceptando respaldos completos v1. Estos contienen perfiles e identidades de emisión, pero no la autoridad raíz. Si se restaura un respaldo v1, no se recupera la raíz anterior; para mantener la confianza de clientes existentes se necesita un respaldo completo v2 o v3 de la instalación que creó la raíz.
 
 Los respaldos individuales v1 siguen siendo válidos para recuperar una sola identidad de aplicación, pero no sustituyen al respaldo completo cuando se necesita recuperar la autoridad raíz.
 

@@ -2,6 +2,8 @@ package com.momosad26.lmanager.data
 
 import android.content.Context
 import androidx.room.Dao
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Index
@@ -24,7 +26,7 @@ data class AppProfileEntity(
 
 @Entity(
     tableName = "issued_licenses",
-    indices = [Index(value = ["appId"]), Index(value = ["issuedAt"])]
+    indices = [Index(value = ["appId"]), Index(value = ["issuedAt"]), Index(value = ["clientId"]), Index(value = ["appId","deviceCode"])]
 )
 data class IssuedLicenseEntity(
     @PrimaryKey val licenseId: String,
@@ -34,8 +36,31 @@ data class IssuedLicenseEntity(
     val issuedAt: Long,
     val expiresAt: Long?,
     val isPerpetual: Boolean,
-    val licenseJson: String
+    val licenseJson: String,
+    val clientId: String? = null,
+    val replacedBy: String? = null,
+    val remindedAt: Long? = null
 )
+
+@Entity(tableName = "clients")
+data class Client(@PrimaryKey val id: String, val name: String, val phone: String)
+
+@Entity(tableName = "issue_guard")
+data class IssueGuard(@PrimaryKey val id: Int = 1, val boot: Int, val elapsed: Long, val wall: Long) {
+    fun remaining(bootNow: Int): Int {
+        val passed = if (boot == bootNow) android.os.SystemClock.elapsedRealtime() - elapsed
+            else System.currentTimeMillis() - wall
+        return ((30_000L - passed.coerceIn(0L, 30_000L) + 999L) / 1000L).toInt()
+    }
+}
+
+private const val FILTER = """
+ FROM issued_licenses l LEFT JOIN clients c ON c.id = l.clientId
+ WHERE (:app IS NULL OR l.appId = :app)
+ AND (instr(lower(l.customerName),lower(:q)) > 0 OR instr(lower(c.name),lower(:q)) > 0 OR instr(c.phone,:q) > 0)
+ AND (:mode = 0 OR (:mode = 1 AND l.replacedBy IS NULL AND l.expiresAt > :now
+ AND l.expiresAt <= :now + 864000) OR (:mode = 2 AND l.clientId IS NULL))
+"""
 
 @Dao
 interface LicenseDao {
@@ -45,8 +70,62 @@ interface LicenseDao {
     @Query("DELETE FROM app_profiles WHERE id = :id")
     suspend fun deleteApp(id: String)
 
-    @Query("SELECT * FROM issued_licenses ORDER BY issuedAt DESC")
-    fun observeAllLicenses(): Flow<List<IssuedLicenseEntity>>
+    @Query("SELECT * FROM clients ORDER BY name COLLATE NOCASE, id")
+    fun clients(): Flow<List<Client>>
+
+    @Query("SELECT * FROM clients")
+    suspend fun allClients(): List<Client>
+
+    @Query("SELECT * FROM app_profiles")
+    suspend fun allApps(): List<AppProfileEntity>
+
+    @Query("SELECT * FROM issued_licenses")
+    suspend fun exportHistory(): List<IssuedLicenseEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun importClients(rows: List<Client>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun importHistory(rows: List<IssuedLicenseEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveClient(client: Client)
+
+    @Query("DELETE FROM clients WHERE id = :id")
+    suspend fun removeClient(id: String)
+
+    @Query("UPDATE issued_licenses SET clientId = NULL WHERE clientId = :id")
+    suspend fun unlink(id: String)
+
+    @Query("UPDATE issued_licenses SET clientId = :client WHERE licenseId = :id")
+    suspend fun link(id: String, client: String)
+
+    @Query("UPDATE issued_licenses SET remindedAt = :now WHERE licenseId = :id")
+    suspend fun remind(id: String, now: Long)
+
+    @Query("SELECT l.*" + FILTER + " ORDER BY CASE WHEN :mode = 1 THEN l.expiresAt END ASC, l.issuedAt DESC, l.licenseId LIMIT 10 OFFSET :skip")
+    fun page(app: String?, q: String, mode: Int, now: Long, skip: Int): Flow<List<IssuedLicenseEntity>>
+
+    @Query("SELECT count(*)" + FILTER)
+    fun count(app: String?, q: String, mode: Int, now: Long): Flow<Int>
+
+    @Query("SELECT * FROM issued_licenses WHERE clientId = :id ORDER BY issuedAt DESC")
+    fun licenses(id: String): Flow<List<IssuedLicenseEntity>>
+
+    @Query("SELECT * FROM issued_licenses WHERE appId = :app AND deviceCode = :device AND replacedBy IS NULL ORDER BY issuedAt DESC, licenseId DESC LIMIT 1")
+    fun latest(app: String, device: String): Flow<IssuedLicenseEntity?>
+
+    @Query("SELECT * FROM issued_licenses WHERE appId = :app AND deviceCode = :device AND replacedBy IS NULL ORDER BY issuedAt DESC, licenseId DESC LIMIT 1")
+    suspend fun current(app: String, device: String): IssuedLicenseEntity?
+
+    @Query("UPDATE issued_licenses SET replacedBy = :next WHERE licenseId = :old AND replacedBy IS NULL")
+    suspend fun supersede(old: String, next: String): Int
+
+    @Query("SELECT * FROM issue_guard WHERE id = 1")
+    suspend fun guard(): IssueGuard?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveGuard(value: IssueGuard)
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertApp(profile: AppProfileEntity)
@@ -64,7 +143,7 @@ interface LicenseDao {
     suspend fun insertLicense(license: IssuedLicenseEntity)
 }
 
-@Database(entities = [AppProfileEntity::class, IssuedLicenseEntity::class], version = 1, exportSchema = false)
+@Database(entities = [AppProfileEntity::class, IssuedLicenseEntity::class, Client::class, IssueGuard::class], version = 2, exportSchema = false)
 abstract class LicenseDatabase : RoomDatabase() {
     abstract fun licenseDao(): LicenseDao
 
@@ -77,7 +156,17 @@ abstract class LicenseDatabase : RoomDatabase() {
                     context.applicationContext,
                     LicenseDatabase::class.java,
                     "lmanager.db"
-                ).build().also { INSTANCE = it }
+                ).addMigrations(object : Migration(1, 2) {
+                    override fun migrate(db: SupportSQLiteDatabase) {
+                        db.execSQL("CREATE TABLE clients (id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, phone TEXT NOT NULL)")
+                        db.execSQL("CREATE TABLE issue_guard (id INTEGER NOT NULL PRIMARY KEY, boot INTEGER NOT NULL, elapsed INTEGER NOT NULL, wall INTEGER NOT NULL)")
+                        for (column in listOf("clientId TEXT", "replacedBy TEXT", "remindedAt INTEGER")) {
+                            db.execSQL("ALTER TABLE issued_licenses ADD COLUMN $column")
+                        }
+                        db.execSQL("CREATE INDEX index_issued_licenses_clientId ON issued_licenses(clientId)")
+                        db.execSQL("CREATE INDEX index_issued_licenses_appId_deviceCode ON issued_licenses(appId, deviceCode)")
+                    }
+                }).build().also { INSTANCE = it }
             }
     }
 }

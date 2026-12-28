@@ -26,7 +26,7 @@
 
 ## Identity and root recovery
 
-La primera raíz se inicializa explícitamente con **Crear / exportar clave raíz pública**. La emisión y los respaldos completos se detienen si la raíz no está disponible; no la regeneran silenciosamente. Después de reinstalar, restaura el respaldo completo v2 antes de emitir nuevas licencias.
+La primera raíz se inicializa explícitamente con **Crear / exportar clave raíz pública**. La emisión y los respaldos completos se detienen si la raíz no está disponible; no la regeneran silenciosamente. Después de reinstalar, restaura el respaldo completo v2 o v3 antes de emitir nuevas licencias.
 
 1. Use **Clave raíz pública** to export the root PEM for pinning in client applications.
 2. Create **Respaldo completo** with a separate strong password (at least 12 characters) and save the resulting `.lmbak` outside the phone.
@@ -41,7 +41,7 @@ See [docs/FORMATO_RESPALDO.md](docs/FORMATO_RESPALDO.md) for backup formats and 
 
 - Newly issued licenses use v2.
 - Older v1 licenses remain documented. They do not contain their public key or a root-signed issuer certificate.
-- Full backup v2 includes the root authority. Existing full backup v1 files remain restorable, but do not contain a root authority.
+- Full backup v3 adds clients, license history, links, renewals and reminder timestamps. Full backup v2 includes the root authority. Existing full backup v1 files remain restorable, but do not contain a root authority.
 
 ## Build
 
@@ -52,3 +52,13 @@ The GitHub Actions workflow currently supports a manual signed release build. It
 Use the [offline license clock](android-license-sdk/README.md) in every Android client. Updating the issuer alone does not update installed clients. The v2 format and signing keys remain compatible.
 
 Para integrar LManager en una nueva aplicación, consulta el [prompt maestro de integración de licencias](docs/PROMPT_MAESTRO_INTEGRACION_LICENCIAS.md).
+
+## Clientes, emisión y renovaciones · 1.2.0
+
+- En **Clientes → Nuevo cliente**, escribe el nombre obligatorio y, si quieres, el teléfono. 👤 abre el selector de Android para elegir un número y rellenar ambos campos. La app solo solicita el contacto elegido. Ocho dígitos locales reciben +53. Para otros países escribe el prefijo internacional.
+- Busca por nombre o teléfono y pulsa una ficha para consultar aplicaciones, dispositivos y vigencia, editarla o eliminarla. Eliminar desvincula las licencias sin cambiar los documentos firmados. La vigencia se calcula con la fecha de emisión y el vencimiento, sin registrar pagos ni confirmar la activación en el teléfono.
+- En **Clientes → Sin vincular**, revisa los nombres históricos y sus dispositivos. Pulsa **Vincular** para elegir una ficha o **Crear cliente y vincular** para registrar al titular de esa licencia. Repite para cada registro. El sistema no fusiona nombres iguales. Puedes corregir la asociación en **Cambiar ficha**.
+- En **Emitir**, la lupa permite elegir una ficha. Escribir o editar el nombre manualmente deja la emisión sin vincular. El teléfono y el identificador interno no se incluyen en el archivo .lic. Tras una emisión correcta hay una espera global de 30 segundos. Puedes copiar y compartir durante la espera.
+- **Historial** muestra diez resultados por página. Filtra por aplicación, nombre o teléfono. **Por vencer** incluye los próximos diez días, en orden de urgencia. El botón **Recordatorio** requiere una ficha con teléfono y prepara el mensaje de WhatsApp. Confirma tú el envío. La fecha de preparación no acredita entrega.
+- Usa **Renovar** para precargar los datos. Revisa la duración antes de firmar. Para la misma aplicación y dispositivo se compara la última emisión no sustituida con la ficha seleccionada, o el nombre si falta algún vínculo. Si sigue vigente, los días se añaden al vencimiento anterior. Si ya venció, se cuentan desde ahora. La fecha de emisión sigue siendo la real y durationDays refleja el plazo añadido. La anterior vigente se conserva como renovada y deja de generar avisos. Entrega el nuevo archivo al cliente para que lo importe. LManager no revoca archivos ya entregados.
+- La base Room migra de 1 a 2 conservando las licencias originales. Crea un **Respaldo completo v3** nuevo después de actualizar y guarda el archivo y su contraseña por separado. Las copias previas no contienen la agenda ni el historial.

@@ -2,6 +2,8 @@ package com.momosad26.lmanager.security
 
 import android.util.Base64
 import com.momosad26.lmanager.data.AppProfileEntity
+import com.momosad26.lmanager.data.Client
+import com.momosad26.lmanager.data.IssuedLicenseEntity
 import java.nio.charset.StandardCharsets
 import java.security.KeyFactory
 import java.security.Signature
@@ -28,9 +30,9 @@ import org.json.JSONObject
  */
 class FullBackupManager(private val keyManager: SigningKeyManager) {
 
-    fun createBackup(profiles: List<AppProfileEntity>, password: String): ByteArray {
+    fun createBackup(profiles: List<AppProfileEntity>, password: String, clients: List<Client>, history: List<IssuedLicenseEntity>): ByteArray {
         validatePassword(password)
-        require(profiles.isNotEmpty()) { "No hay aplicaciones registradas para respaldar." }
+        require(profiles.isNotEmpty() || clients.isNotEmpty() || history.isNotEmpty()) { "No hay datos para respaldar." }
         require(profiles.size <= MAX_PROFILES) { "Hay demasiadas aplicaciones para un solo respaldo." }
         require(profiles.map { it.id }.toSet().size == profiles.size) {
             "La lista contiene aplicaciones duplicadas."
@@ -66,6 +68,19 @@ class FullBackupManager(private val keyManager: SigningKeyManager) {
 
         val payload = JSONObject()
             .put("profiles", items)
+            .put("clients", JSONArray().apply {
+                clients.forEach { put(JSONObject().put("id", it.id).put("name", it.name).put("phone", it.phone)) }
+            })
+            .put("history", JSONArray().apply {
+                history.forEach {
+                    put(JSONObject().put("licenseId", it.licenseId).put("appId", it.appId)
+                        .put("customerName", it.customerName).put("deviceCode", it.deviceCode)
+                        .put("issuedAt", it.issuedAt).put("expiresAt", it.expiresAt)
+                        .put("isPerpetual", it.isPerpetual).put("licenseJson", it.licenseJson)
+                        .put("clientId", it.clientId).put("replacedBy", it.replacedBy)
+                        .put("remindedAt", it.remindedAt))
+                }
+            })
             .put("rootAuthority", root)
             .put("createdAt", System.currentTimeMillis() / 1000L)
             .toString().toByteArray(StandardCharsets.UTF_8)
@@ -85,10 +100,12 @@ class FullBackupManager(private val keyManager: SigningKeyManager) {
             .put("salt", encode(salt))
             .put("nonce", encode(nonce))
             .put("ciphertext", encode(ciphertext))
-            .toString(2).toByteArray(StandardCharsets.UTF_8)
+            .toString(2).toByteArray(StandardCharsets.UTF_8).also {
+                require(it.size <= MAX_BACKUP_BYTES) { "El respaldo supera el límite de 10 MiB." }
+            }
     }
 
-    fun restoreBackup(bytes: ByteArray, password: String): List<AppProfileEntity> {
+    fun restoreBackup(bytes: ByteArray, password: String): Restored {
         validatePassword(password)
         val decoded = decryptAndValidate(bytes, password)
         // Every key has already been decrypted and validated before any local change.
@@ -98,7 +115,7 @@ class FullBackupManager(private val keyManager: SigningKeyManager) {
         decoded.profiles.forEach { profile ->
             keyManager.importSigningKey(profile.profile.keyAlias, profile.privateKey, profile.publicKey)
         }
-        return decoded.profiles.map { it.profile }
+        return decoded.records
     }
 
     private fun decryptAndValidate(bytes: ByteArray, password: String): DecodedFullBackup {
@@ -137,7 +154,7 @@ class FullBackupManager(private val keyManager: SigningKeyManager) {
 
         val payload = JSONObject(String(plaintext, StandardCharsets.UTF_8))
         val array = payload.getJSONArray("profiles")
-        require(array.length() in 1..MAX_PROFILES) { "El respaldo no contiene una cantidad válida de aplicaciones." }
+        require(array.length() in (if (backupVersion >= 3) 0 else 1)..MAX_PROFILES) { "El respaldo no contiene una cantidad válida de aplicaciones." }
         val result = ArrayList<DecodedProfile>(array.length())
         val ids = HashSet<String>()
         for (index in 0 until array.length()) {
@@ -179,7 +196,34 @@ class FullBackupManager(private val keyManager: SigningKeyManager) {
         } else {
             null
         }
-        return DecodedFullBackup(result, rootAuthority)
+        val clients = mutableListOf<Client>()
+        val history = mutableListOf<IssuedLicenseEntity>()
+        if (backupVersion >= 3) {
+            val people = payload.getJSONArray("clients")
+            repeat(people.length()) { index ->
+                val c = people.getJSONObject(index)
+                clients.add(Client(c.getString("id"), c.getString("name"), c.getString("phone")))
+            }
+            val clientIds = clients.map { it.id }.toSet()
+            require(clientIds.size == clients.size && clients.all { it.name.isNotBlank() && it.id.isNotBlank() })
+            val rows = payload.getJSONArray("history")
+            repeat(rows.length()) { index ->
+                val row = rows.getJSONObject(index)
+                val id = row.getString("licenseId")
+                require(id.matches(Regex("[a-zA-Z0-9_-]{1,128}")))
+                val client = row.optString("clientId").ifBlank { null }
+                require(client == null || client in clientIds)
+                val json = row.getString("licenseJson")
+                require(JSONObject(json).getString("format") == "LMANAGER-LICENSE")
+                history.add(IssuedLicenseEntity(id, row.getString("appId"), row.getString("customerName"),
+                    row.getString("deviceCode"), row.getLong("issuedAt"),
+                    if (row.isNull("expiresAt")) null else row.getLong("expiresAt"),
+                    row.getBoolean("isPerpetual"), json, client, row.optString("replacedBy").ifBlank { null },
+                    if (row.isNull("remindedAt")) null else row.getLong("remindedAt")))
+            }
+            require(history.distinctBy { it.licenseId }.size == history.size)
+        }
+        return DecodedFullBackup(result, rootAuthority, Restored(result.map { it.profile }, clients, history))
     }
 
     private fun verifyKeyPair(privateBytes: ByteArray, publicBytes: ByteArray) {
@@ -243,9 +287,12 @@ class FullBackupManager(private val keyManager: SigningKeyManager) {
         val publicKey: ByteArray
     )
 
+    data class Restored(val apps: List<AppProfileEntity>, val clients: List<Client>, val history: List<IssuedLicenseEntity>)
+
     private data class DecodedFullBackup(
         val profiles: List<DecodedProfile>,
-        val rootAuthority: DecodedRootAuthority?
+        val rootAuthority: DecodedRootAuthority?,
+        val records: Restored
     )
 
     companion object {
@@ -257,7 +304,7 @@ class FullBackupManager(private val keyManager: SigningKeyManager) {
         const val BACKUP_FILE_EXTENSION = ".lmbak"
         private const val FORMAT = "LMANAGER-FULL-BACKUP"
         private const val MIN_SUPPORTED_VERSION = 1
-        private const val VERSION = 2
+        private const val VERSION = 3
         private const val SIGNING_ALGORITHM = "ECDSA-P256-SHA256-DER"
         private const val KDF = "PBKDF2WithHmacSHA256"
         private const val ITERATIONS = 600_000

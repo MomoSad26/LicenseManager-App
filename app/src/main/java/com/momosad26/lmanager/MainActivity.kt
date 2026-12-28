@@ -1,5 +1,11 @@
 package com.momosad26.lmanager
 
+import androidx.room.withTransaction
+import com.momosad26.lmanager.data.IssueGuard
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.IconButton
+import kotlinx.coroutines.delay
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -95,7 +101,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
-
 
 @Composable
 private fun LManagerRoot(database: LicenseDatabase, keyManager: SigningKeyManager) {
@@ -210,7 +215,7 @@ private fun LManagerRoot(database: LicenseDatabase, keyManager: SigningKeyManage
 }
 
 private enum class LManagerTab(val label: String) {
-    APPS("Aplicaciones"), ISSUE("Emitir"), HISTORY("Historial")
+    APPS("Aplicaciones"), CLIENTS("Clientes"), ISSUE("Emitir"), HISTORY("Historial")
 }
 
 private enum class IdentityBackupAction { CREATE, VERIFY, RESTORE, FULL_CREATE }
@@ -234,7 +239,7 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val dao = database.licenseDao()
-    val profiles by dao.observeApps().collectAsState(initial = emptyList())
+    val profiles by remember(dao) { dao.observeApps() }.collectAsState(initial = emptyList())
     var selectedProfileId by remember { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableStateOf(LManagerTab.APPS) }
     var showCreateDialog by remember { mutableStateOf(false) }
@@ -268,8 +273,47 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
 
     val selectedProfile = profiles.firstOrNull { it.id == selectedProfileId }
     var historyProfileId by remember { mutableStateOf<String?>(null) }
-    val licenses by remember { dao.observeAllLicenses() }.collectAsState(initial = emptyList())
-    LaunchedEffect(selectedProfileId) { generatedLicense = null }
+    val people = directory(dao)
+    var clientId by remember { mutableStateOf<String?>(null) }
+    var choosing by remember { mutableStateOf(false) }
+    var historyMode by remember { mutableStateOf(0) }
+    var now by remember { mutableStateOf(System.currentTimeMillis() / 1000L) }
+    var waitSeconds by remember { mutableStateOf(30) }
+    val boot = remember { android.provider.Settings.Global.getInt(context.contentResolver,
+        android.provider.Settings.Global.BOOT_COUNT, -1) }
+    LaunchedEffect(selectedTab) {
+        while (true) {
+            now = System.currentTimeMillis() / 1000L
+            delay(30_000)
+        }
+    }
+    LaunchedEffect(busy, generatedLicense?.licenseId) {
+        val guard = dao.guard()
+        do {
+            waitSeconds = guard?.remaining(boot) ?: 0
+            if (waitSeconds > 0) delay(250)
+        } while (waitSeconds > 0)
+    }
+    LaunchedEffect(people) {
+        if (clientId != null) {
+            val person = people.find { it.id == clientId }
+            clientId = person?.id
+            customerName = person?.name.orEmpty()
+        }
+    }
+    if (choosing) ClientPicker(people, { choosing = false }) {
+        clientId = it.id
+        customerName = it.name
+        choosing = false
+    }
+    val previous by remember(selectedProfileId, deviceCode) {
+        dao.latest(selectedProfileId.orEmpty(), deviceCode.trim())
+    }.collectAsState(null)
+    val renewal = previous?.takeIf {
+        it.appId == selectedProfileId && it.deviceCode == deviceCode.trim() &&
+            it.matchesCustomer(clientId, customerName) && (it.expiresAt ?: 0L) > now
+    }
+    LaunchedEffect(selectedProfileId, customerName, deviceCode) { generatedLicense = null }
 
     Scaffold(
         topBar = {
@@ -291,6 +335,7 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                             Icon(
                                 when (tab) {
                                     LManagerTab.APPS -> Icons.Default.Apps
+                                    LManagerTab.CLIENTS -> Icons.Default.People
                                     LManagerTab.ISSUE -> Icons.Default.Add
                                     LManagerTab.HISTORY -> Icons.Default.History
                                 },
@@ -359,12 +404,21 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                         backupPasswordConfirmation = ""
                     },
                 )
+                LManagerTab.CLIENTS -> ClientsScreen(database, people, profiles, now) {
+                    historyMode = 2
+                    notice = null
+                    historyProfileId = null
+                    selectedTab = LManagerTab.HISTORY
+                }
                 LManagerTab.ISSUE -> IssueScreen(
+                    pick = { choosing = true },
+                    waitSeconds = waitSeconds,
+                    renewal = renewal,
                     profiles = profiles,
                     selectedProfileId = selectedProfileId,
                     onSelectProfile = { selectedProfileId = it },
                     customerName = customerName,
-                    onCustomerChange = { customerName = it },
+                    onCustomerChange = { clientId = null; customerName = it },
                     deviceCode = deviceCode,
                     onDeviceChange = { deviceCode = it },
                     durationText = durationText,
@@ -377,23 +431,46 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                         val profile = selectedProfile
                         val days = durationText.toIntOrNull()
                         when {
+                            busy || waitSeconds > 0 -> Unit
                             profile == null -> notice = "Primero registra una aplicación."
                             customerName.isBlank() || deviceCode.isBlank() ->
                                 notice = "Completa el cliente y el código del dispositivo."
                             !perpetual && (days == null || days <= 0) ->
                                 notice = "Introduce una duración válida en días."
                             else -> {
+                                val personId = clientId
+                                val name = customerName.trim()
+                                val device = deviceCode.trim()
+                                val forever = perpetual
                                 busy = true
                                 notice = null
                                 scope.launch {
                                     runCatching {
                                         withContext(Dispatchers.IO) {
-                                            LicenseIssuer.issue(
-                                                profile, customerName, deviceCode, days,
-                                                perpetual, keyManager
-                                            ).also { dao.insertLicense(it) }
+                                            database.withTransaction {
+                                                check((dao.guard()?.remaining(boot) ?: 0) == 0) { "Espera 30 segundos entre emisiones." }
+                                                val old = dao.current(profile.id, device)?.takeIf {
+                                                    it.matchesCustomer(personId, name)
+                                                }
+                                                val currentTime = System.currentTimeMillis() / 1000L
+                                                require(old?.isPerpetual != true || forever) {
+                                                    "Este cliente ya tiene una licencia permanente para este dispositivo."
+                                                }
+                                                val carry = old?.expiresAt?.takeIf { it > currentTime }
+                                                val signed = LicenseIssuer.issue(profile, name, device, days, forever,
+                                                    keyManager, carry).copy(clientId = personId)
+                                                dao.insertLicense(signed)
+                                                if (old != null && (carry != null || old.isPerpetual)) {
+                                                    check(dao.supersede(old.licenseId, signed.licenseId) == 1)
+                                                }
+                                                dao.saveGuard(IssueGuard(boot = boot, elapsed = android.os.SystemClock.elapsedRealtime(),
+                                                    wall = System.currentTimeMillis()))
+                                                signed
+                                            }
+
                                         }
                                     }.onSuccess {
+                                        waitSeconds = 30
                                         generatedLicense = it
                                         notice = "Licencia firmada y guardada en el historial."
                                     }.onFailure {
@@ -410,11 +487,23 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                     },
                     onShare = { shareLicenseFile(context, it) }
                 )
-                LManagerTab.HISTORY -> HistoryScreen(
+                LManagerTab.HISTORY -> LicenseHistory(
+                    db = database, people = people, now = now, mode = historyMode, change = { historyMode = it },
+                    renew = { row ->
+                        val linked = people.find { it.id == row.clientId }
+                        selectedProfileId = row.appId
+                        customerName = linked?.name ?: row.customerName
+                        clientId = linked?.id
+                        deviceCode = row.deviceCode
+                        generatedLicense = null
+                        perpetual = false
+                        notice = "Revisa la duración antes de firmar."
+                        selectedTab = LManagerTab.ISSUE
+                    },
                     profiles = profiles,
                     selectedProfileId = historyProfileId,
                     onSelectProfile = { historyProfileId = it },
-                    licenses = if (historyProfileId == null) licenses else licenses.filter { it.appId == historyProfileId },
+
                     onShare = { shareLicenseFile(context, it) },
                     onCopy = {
                         copyText(context, "LManager license", it.licenseJson)
@@ -508,9 +597,14 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                                     val uri = requireNotNull(selectedRequest.uri)
                                     val bytes = readIdentityBackup(context, uri)
                                     if (FullBackupManager.isFullBackup(bytes)) {
-                                        val restoredProfiles = FullBackupManager(keyManager).restoreBackup(bytes, passwordValue)
-                                        dao.restoreApps(restoredProfiles)
-                                        BackupOperationResult.FullRestored(restoredProfiles)
+                                        val restored = FullBackupManager(keyManager).restoreBackup(bytes, passwordValue)
+                                        database.withTransaction {
+                                            dao.restoreApps(restored.apps)
+                                            dao.importClients(restored.clients)
+                                            dao.importHistory(restored.history)
+                                        }
+                                        BackupOperationResult.FullRestored(restored.apps)
+
                                     } else {
                                         val restoredProfile = backupManager.restoreBackup(bytes, passwordValue)
                                         dao.restoreApp(restoredProfile)
@@ -518,7 +612,11 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                                     }
                                 }
                                 IdentityBackupAction.FULL_CREATE -> {
-                                    val backupBytes = FullBackupManager(keyManager).createBackup(profiles, passwordValue)
+                                    val snapshot = database.withTransaction {
+                                        Triple(dao.allApps(), dao.allClients(), dao.exportHistory())
+                                    }
+                                    val backupBytes = FullBackupManager(keyManager).createBackup(
+                                        snapshot.first, passwordValue, snapshot.second, snapshot.third)
                                     val directory = File(context.cacheDir, "backups").apply { mkdirs() }
                                     val file = File(directory, "LManager-Completo-${System.currentTimeMillis()}.lmbak")
                                     file.writeBytes(backupBytes)
@@ -629,7 +727,7 @@ private fun AppsScreen(
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("¿Eliminar ${profile.name}?") },
-            text = { Text("Se quitará del catálogo de emisión. Se conservarán el historial y la clave local. Los próximos respaldos completos omitirán esta aplicación. Guarda un respaldo antes de eliminarla. Las licencias entregadas seguirán siendo válidas.") },
+            text = { Text("Se quitará del catálogo de emisión. Se conservarán el historial y la clave local. Los próximos respaldos completos omitirán su clave, pero conservarán el historial. Guarda un respaldo antes de eliminarla. Las licencias entregadas seguirán siendo válidas.") },
             confirmButton = { TextButton(onClick = { deleting = null; onDelete(profile) }) {
                 Text("Eliminar", color = MaterialTheme.colorScheme.error)
             } },
@@ -639,7 +737,7 @@ private fun AppsScreen(
 }
 
 @Composable
-private fun ProfileDropdown(
+internal fun ProfileDropdown(
     label: String,
     profiles: List<AppProfileEntity>,
     selectedId: String?,
@@ -667,6 +765,9 @@ private fun ProfileDropdown(
 
 @Composable
 private fun IssueScreen(
+    pick: () -> Unit,
+    waitSeconds: Int,
+    renewal: IssuedLicenseEntity?,
     profiles: List<AppProfileEntity>,
     selectedProfileId: String?,
     onSelectProfile: (String) -> Unit,
@@ -694,7 +795,12 @@ private fun IssueScreen(
             ProfileDropdown("Aplicación destino", profiles, selectedProfileId, { it?.let(onSelectProfile) })
             OutlinedTextField(customerName, onCustomerChange, label = { Text("Nombre del cliente") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
-                trailingIcon = { if (customerName.isNotEmpty()) TextButton(onClick = { onCustomerChange("") }) { Text("✕") } })
+                trailingIcon = {
+                    Row {
+                        IconButton(pick) { Icon(Icons.Default.Search, contentDescription = "Buscar cliente") }
+                        if (customerName.isNotEmpty()) IconButton({ onCustomerChange("") }) { Text("✕") }
+                    }
+                })
             OutlinedTextField(deviceCode, onDeviceChange, label = { Text("Código del dispositivo") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true,
                 trailingIcon = { if (deviceCode.isNotEmpty()) TextButton(onClick = { onDeviceChange("") }) { Text("✕") } })
@@ -710,9 +816,17 @@ private fun IssueScreen(
                 OutlinedTextField(durationText, onDurationChange, label = { Text("Duración en días") },
                     modifier = Modifier.fillMaxWidth(), singleLine = true)
             }
-            Button(onClick = onGenerate, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+            if (!perpetual && renewal != null) {
+                Text("Renovación anticipada · los días se sumarán al vencimiento del ${formatDate(renewal.expiresAt)}.",
+                    color = MaterialTheme.colorScheme.primary)
+            }
+            Button(onClick = onGenerate, enabled = !busy && waitSeconds == 0, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.Verified, contentDescription = null)
-                Text(if (busy) " Procesando..." else " Firmar y generar archivo .lic")
+                Text(when {
+                    busy -> " Procesando..."
+                    waitSeconds > 0 -> " Espera $waitSeconds s"
+                    else -> " Firmar y generar archivo .lic"
+                })
             }
             generatedLicense?.let { license ->
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
@@ -732,48 +846,9 @@ private fun IssueScreen(
     }
 }
 
-@Composable
-private fun HistoryScreen(
-    profiles: List<AppProfileEntity>,
-    selectedProfileId: String?,
-    onSelectProfile: (String?) -> Unit,
-    licenses: List<IssuedLicenseEntity>,
-    onShare: (IssuedLicenseEntity) -> Unit,
-    onCopy: (IssuedLicenseEntity) -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Historial de licencias", style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold)
-        ProfileDropdown("Filtrar aplicación", profiles, selectedProfileId, onSelectProfile, allowAll = true)
-        run {
-            if (licenses.isEmpty()) {
-                EmptyState("Todavía no hay licencias",
-                    "Las licencias emitidas para esta aplicación aparecerán aquí.")
-            } else {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(licenses, key = { it.licenseId }) { license ->
-                        Card(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(license.customerName, fontWeight = FontWeight.SemiBold)
-                                Text(profiles.firstOrNull { it.id == license.appId }?.name ?: "Aplicación eliminada",
-                                    style = MaterialTheme.typography.labelSmall)
-                                Text(license.deviceCode, style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                Text("${formatDate(license.issuedAt)} · " +
-                                    if (license.isPerpetual) "Perpetua" else "Vence: ${formatDate(license.expiresAt)}",
-                                    style = MaterialTheme.typography.bodySmall)
-                                Row {
-                                    TextButton(onClick = { onShare(license) }) { Text("Compartir") }
-                                    TextButton(onClick = { onCopy(license) }) { Text("Copiar") }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
+private fun IssuedLicenseEntity.matchesCustomer(id: String?, name: String): Boolean =
+    if (clientId != null && id != null) clientId == id
+    else customerName.trim().equals(name.trim(), ignoreCase = true)
 
 @Composable
 private fun CreateAppDialog(onDismiss: () -> Unit, onCreate: (String, String) -> Unit) {
@@ -810,7 +885,6 @@ private fun CreateAppDialog(onDismiss: () -> Unit, onCreate: (String, String) ->
     )
 }
 
-
 @Composable
 private fun BackupPasswordDialog(
     request: BackupDialogRequest,
@@ -843,9 +917,9 @@ private fun BackupPasswordDialog(
                         IdentityBackupAction.VERIFY ->
                             "Introduce la contraseña usada al crear el archivo .lmbak. Se comprobarán su integridad, la pareja de claves y la aplicación a la que pertenece."
                         IdentityBackupAction.RESTORE ->
-                            "LManager reconocerá si el archivo es un respaldo individual o completo. Si es completo, recuperará todas las aplicaciones y sus identidades; si es individual, recuperará solo ese perfil."
+                            "LManager reconocerá si el archivo es un respaldo individual o completo. Si es completo, recuperará las aplicaciones, sus identidades y los clientes e historial incluidos; si es individual, recuperará solo ese perfil."
                         IdentityBackupAction.FULL_CREATE ->
-                            "Se incluirán todas las aplicaciones, sus identidades de firma y la autoridad raíz permanente en un solo archivo cifrado. Este respaldo es el que debes conservar para reinstalar LManager sin perder la confianza de tus aplicaciones cliente. Usa una contraseña independiente de al menos 12 caracteres."
+                            "Se incluirán todas las aplicaciones, sus identidades, la raíz, los clientes y el historial con sus vínculos y recordatorios en un solo archivo cifrado. Este respaldo es el que debes conservar para reinstalar LManager sin perder la confianza de tus aplicaciones cliente. Usa una contraseña independiente de al menos 12 caracteres."
                     }
                 )
                 OutlinedTextField(
@@ -966,7 +1040,7 @@ private fun shareLicenseFile(context: Context, license: IssuedLicenseEntity) {
     }
 }
 
-private fun formatDate(epochSeconds: Long?): String {
+internal fun formatDate(epochSeconds: Long?): String {
     if (epochSeconds == null) return "Sin vencimiento"
     return SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date(epochSeconds * 1000L))
 }

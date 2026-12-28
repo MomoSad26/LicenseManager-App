@@ -72,13 +72,13 @@ docs/
 
 Responsabilidades:
 
-- MainActivity.kt: contraseña maestra, navegación y pantallas Aplicaciones, Emitir e Historial; coordina exportación de clave raíz, respaldo, restauración y emisión.
+- MainActivity.kt: contraseña maestra, navegación y pantallas Aplicaciones, Clientes, Emitir e Historial; coordina exportación de clave raíz, respaldo, restauración y emisión.
 - LicenseDatabase.kt: entidades Room, DAO y base de datos local.
 - SigningKeyManager.kt: generación y almacenamiento cifrado de claves ECDSA P-256 de perfil y de la autoridad raíz; firma; importación y exportación de material para respaldos.
 - RootAuthorityManager.kt: administra la identidad raíz, calcula fingerprints SHA-256 y emite certificados de claves de aplicación firmados por la raíz.
 - LicenseIssuer.kt: crea payloads y licencias LMANAGER-LICENSE v2.
 - IdentityBackupManager.kt: respaldos portátiles individuales de identidad v1.
-- FullBackupManager.kt: respaldos completos v2 que incluyen perfiles, claves individuales y la raíz permanente; mantiene restauración de respaldos completos v1.
+- FullBackupManager.kt: respaldos completos v3 que incluyen agenda, historial, perfiles, claves individuales y la raíz permanente; mantiene restauración de respaldos completos v1.
 - LocalPasswordStore.kt: configuración y verificación de contraseña maestra.
 
 ## 5. Modelo de identidad y confianza
@@ -197,7 +197,7 @@ Se registra nombre y Package ID. LManager genera UUID y clave individual. En Apl
 - **Crear respaldo** y **Verificar respaldo** por perfil.
 - **Respaldo completo** y **Restaurar respaldo**.
 
-El respaldo completo v2 es el archivo que se debe conservar para reinstalaciones.
+El respaldo completo v3 es el archivo que se debe conservar para reinstalaciones.
 
 ### Emitir
 
@@ -214,7 +214,7 @@ La interfaz permite compartir un archivo .lic o copiar el JSON. El contenido cop
 
 ### Historial
 
-El historial local conserva el JSON completo de cada licencia emitida y permite copiarlo o compartirlo otra vez. El historial no está incluido en los respaldos de identidad actuales.
+El historial local conserva el JSON completo de cada licencia emitida y permite copiarlo o compartirlo otra vez. El historial se incluye desde el respaldo completo v3.
 
 ## 8. Almacenamiento y respaldos
 
@@ -226,11 +226,12 @@ Las claves privadas individuales y raíz se guardan cifradas en el almacenamient
 
 El archivo .lmbak individual conserva el formato LMANAGER-IDENTITY-BACKUP v1. Incluye solo la identidad de un perfil y sus metadatos. No incluye autoridad raíz, otros perfiles ni historial. Sigue siendo útil para recuperar una clave individual, pero no restaura la raíz de confianza.
 
-### 8.3 Respaldo completo v2
+### 8.3 Respaldo completo v3
 
-Formato: LMANAGER-FULL-BACKUP, versión 2.
+Formato: LMANAGER-FULL-BACKUP, versión 3.
 
 Incluye dentro del ciphertext:
+- clientes, teléfonos, historial, relaciones y fecha del último aviso preparado;
 - todos los perfiles;
 - clave privada PKCS#8 y pública SPKI de cada perfil;
 - alias, UUID, nombre, Package ID y fecha;
@@ -250,18 +251,28 @@ Antes de importar, se descifra y valida el contenido, metadatos, huellas y parej
 
 ### 8.4 Recuperación después de reinstalación
 
-1. Antes de desinstalar, crear **Respaldo completo** v2.
+1. Antes de desinstalar, crear **Respaldo completo** v3.
 2. Mantener al menos dos copias externas del archivo y almacenar la contraseña por separado.
 3. Después de reinstalar, usar **Restaurar respaldo** y seleccionar el respaldo completo.
 4. Comprobar que se recuperaron la raíz y los perfiles antes de emitir licencias.
 
 Si no se restaura la raíz, LManager no emitirá ni creará respaldos completos con una raíz nueva automáticamente. Si solo se restaura un respaldo completo v1 o un respaldo individual, no se recupera la raíz anterior. Inicializar una raíz nueva requiere una decisión explícita y las aplicaciones comerciales tendrán que actualizar su raíz fijada o migrar su confianza.
 
-El respaldo completo no incluye historial de licencias, contraseña maestra, preferencias ni credenciales de firma Android del APK. No compartirlo: contiene claves privadas de emisión y la clave privada raíz.
+El respaldo completo no incluye contraseña maestra, preferencias ni credenciales de firma Android del APK. No compartirlo: contiene claves privadas de emisión y la clave privada raíz.
+
+## Clientes, emisión y renovaciones · 1.2.0
+
+- En **Clientes → Nuevo cliente**, escribe el nombre obligatorio y, si quieres, el teléfono. 👤 abre el selector de Android para elegir un número y rellenar ambos campos. La app solo solicita el contacto elegido. Ocho dígitos locales reciben +53. Para otros países escribe el prefijo internacional.
+- Busca por nombre o teléfono y pulsa una ficha para consultar aplicaciones, dispositivos y vigencia, editarla o eliminarla. Eliminar desvincula las licencias sin cambiar los documentos firmados. La vigencia se calcula con la fecha de emisión y el vencimiento, sin registrar pagos ni confirmar la activación en el teléfono.
+- En **Clientes → Sin vincular**, revisa los nombres históricos y sus dispositivos. Pulsa **Vincular** para elegir una ficha o **Crear cliente y vincular** para registrar al titular de esa licencia. Repite para cada registro. El sistema no fusiona nombres iguales. Puedes corregir la asociación en **Cambiar ficha**.
+- En **Emitir**, la lupa permite elegir una ficha. Escribir o editar el nombre manualmente deja la emisión sin vincular. El teléfono y el identificador interno no se incluyen en el archivo .lic. Tras una emisión correcta hay una espera global de 30 segundos. Puedes copiar y compartir durante la espera.
+- **Historial** muestra diez resultados por página. Filtra por aplicación, nombre o teléfono. **Por vencer** incluye los próximos diez días, en orden de urgencia. El botón **Recordatorio** requiere una ficha con teléfono y prepara el mensaje de WhatsApp. Confirma tú el envío. La fecha de preparación no acredita entrega.
+- Usa **Renovar** para precargar los datos. Revisa la duración antes de firmar. Para la misma aplicación y dispositivo se compara la última emisión no sustituida con la ficha seleccionada, o el nombre si falta algún vínculo. Si sigue vigente, los días se añaden al vencimiento anterior. Si ya venció, se cuentan desde ahora. La fecha de emisión sigue siendo la real y durationDays refleja el plazo añadido. La anterior vigente se conserva como renovada y deja de generar avisos. Entrega el nuevo archivo al cliente para que lo importe. LManager no revoca archivos ya entregados.
+- La base Room migra de 1 a 2 conservando las licencias originales. Crea un **Respaldo completo v3** nuevo después de actualizar y guarda el archivo y su contraseña por separado. Las copias previas no contienen la agenda ni el historial.
 
 ## 9. Modelo de datos Room
 
-Base de datos local lmanager.db.
+Base local lmanager.db v2. Client se guarda en clients. IssueGuard en issue_guard controla la pausa entre firmas. issued_licenses incorpora clientId, replacedBy y remindedAt opcionales. Las copias completas v1 y v2 se siguen admitiendo.
 
 ### AppProfileEntity — app_profiles
 
@@ -315,7 +326,7 @@ Una compilación Debug de PR confirma compilación, no firma release ni funciona
 - v1 se mantiene documentado para reconocer licencias emitidas anteriormente; v1 no contiene claves ni cadena raíz.
 - Los respaldos individuales v1 no cambian.
 - Los respaldos completos v1 siguen siendo restaurables, pero no incluyen raíz.
-- Un respaldo completo v2 es necesario para preservar la autoridad permanente.
+- Un respaldo completo v2 o v3 es necesario para preservar la autoridad permanente.
 - No hay revocación instantánea ni servidor de validación: la verificación es offline y el cliente aplica la [política del reloj de licencias](android-license-sdk/README.md). Las actualizaciones conservan las firmas v2. El desbloqueo se realiza en el dispositivo sin intervención del emisor.
 - La migración beta anterior de claves Android Keystore no exportables a claves recuperables puede invalidar licencias firmadas con las identidades antiguas. No mezclar ese evento con la renovación de la autoridad raíz.
 
@@ -327,7 +338,7 @@ Aunque la compilación Debug de License Manager para el PR fue correcta, todaví
 - verificación independiente de la firma raíz del certificado;
 - verificación de la firma de licencia con la clave individual;
 - prueba de licencia temporal, perpetua, vencida, modificada, de otro producto y de otro dispositivo;
-- creación y restauración de respaldo completo v2 después de reinstalar;
+- creación y restauración de respaldo completo v3 después de reinstalar;
 - comprobar que el fingerprint de raíz antes/después de la restauración es idéntico;
 - comprobar restauración de respaldos completos v1 y respaldos individuales v1;
 - probar que emisión y respaldo completo se bloqueen cuando no existe raíz;
@@ -341,7 +352,7 @@ Aunque la compilación Debug de License Manager para el PR fue correcta, todaví
 3. Una autoridad raíz permanente que certifica claves individuales.
 4. La raíz pública se fija en cada aplicación comercial; nunca se confía en una raíz auto-presentada sin pinning.
 5. La clave privada raíz jamás va en licencias o aplicaciones cliente.
-6. Respaldo completo v2, no respaldo individual, es la recuperación obligatoria de la raíz.
+6. Respaldo completo v3, no respaldo individual, es la recuperación obligatoria de la raíz.
 7. La ausencia de raíz no debe generar rotación silenciosa.
 8. Formato v2 con ECDSA P-256 / SHA256withECDSA / DER / Base64URL sin padding.
 9. El valor productId es el UUID perfil; keyId es el fingerprint SHA-256 de la clave SPKI.
