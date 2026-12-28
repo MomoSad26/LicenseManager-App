@@ -78,7 +78,7 @@ class FullBackupManager(private val keyManager: SigningKeyManager) {
                         .put("issuedAt", it.issuedAt).put("expiresAt", it.expiresAt)
                         .put("isPerpetual", it.isPerpetual).put("licenseJson", it.licenseJson)
                         .put("clientId", it.clientId).put("replacedBy", it.replacedBy)
-                        .put("remindedAt", it.remindedAt).put("deletedAt", it.deletedAt))
+                        .put("remindedAt", it.remindedAt).put("deletedAt", it.deletedAt).put("annulledAt", it.annulledAt))
                 }
             })
             .put("rootAuthority", root)
@@ -220,7 +220,8 @@ class FullBackupManager(private val keyManager: SigningKeyManager) {
                     if (row.isNull("expiresAt")) null else row.getLong("expiresAt"),
                     row.getBoolean("isPerpetual"), json, client, row.optString("replacedBy").ifBlank { null },
                     if (row.isNull("remindedAt")) null else row.getLong("remindedAt"),
-                    if (row.isNull("deletedAt")) null else row.getLong("deletedAt")))
+                    if (row.isNull("deletedAt")) null else row.getLong("deletedAt"),
+                    if (backupVersion < 4 || row.isNull("annulledAt")) null else row.getLong("annulledAt")))
             }
             require(history.distinctBy { it.licenseId }.size == history.size)
         }
@@ -305,7 +306,7 @@ class FullBackupManager(private val keyManager: SigningKeyManager) {
         const val BACKUP_FILE_EXTENSION = ".lmbak"
         private const val FORMAT = "LMANAGER-FULL-BACKUP"
         private const val MIN_SUPPORTED_VERSION = 1
-        private const val VERSION = 3
+        private const val VERSION = 4
         private const val SIGNING_ALGORITHM = "ECDSA-P256-SHA256-DER"
         private const val KDF = "PBKDF2WithHmacSHA256"
         private const val ITERATIONS = 600_000

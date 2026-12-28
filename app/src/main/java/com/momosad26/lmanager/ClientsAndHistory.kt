@@ -78,9 +78,9 @@ internal fun ClientPicker(people: List<Client>, close: () -> Unit, choose: (Clie
 }
 
 @Composable
-private fun SearchField(q: String, update: (String) -> Unit) {
+private fun SearchField(q: String, labelText: String = "Nombre o teléfono", update: (String) -> Unit) {
     OutlinedTextField(q, update, Modifier.fillMaxWidth(), singleLine = true,
-        label = { Text("Nombre o teléfono") },
+        label = { Text(labelText) },
         trailingIcon = { if (q.isNotEmpty()) IconButton({ update("") }) { Text("✕") } })
 }
 
@@ -135,6 +135,7 @@ private fun openChat(context: Context, client: Client, message: String = ""): Bo
 private fun IssuedLicenseEntity.days(now: Long) = ((expiresAt ?: now) - now + 86399L).coerceAtLeast(0L) / 86400L
 
 private fun IssuedLicenseEntity.status(now: Long): String = when {
+    annulledAt != null -> "Anulada"
     replacedBy != null -> "Renovada"
     isPerpetual -> "Permanente"
     expiresAt == null || expiresAt <= now -> "Vencida"
@@ -172,8 +173,8 @@ internal fun ClientsScreen(db: LicenseDatabase, people: List<Client>, apps: List
                         Text(c.phone.ifBlank { "Sin teléfono" } + if (expanded == c.id) "  ▴" else "  ▾")
                         if (expanded == c.id) {
                             val rows by remember(c.id) { dao.licenses(c.id) }.collectAsState(emptyList())
-                            Text("Vigentes · " + rows.count { it.replacedBy == null && (it.isPerpetual || (it.expiresAt ?: 0L) > now) })
-                            rows.filter { it.replacedBy == null }.forEach {
+                            Text("Vigentes · " + rows.count { it.annulledAt == null && it.replacedBy == null && (it.isPerpetual || (it.expiresAt ?: 0L) > now) })
+                            rows.filter { it.annulledAt == null && it.replacedBy == null }.forEach {
                                 HorizontalDivider()
                                 Text(it.product(apps) + " · " + it.status(now))
                                 Text(it.deviceCode + " · " + formatDate(it.expiresAt), style = MaterialTheme.typography.bodySmall)
@@ -217,6 +218,7 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
     var picker by remember { mutableStateOf<IssuedLicenseEntity?>(null) }
     var editor by remember { mutableStateOf<IssuedLicenseEntity?>(null) }
     var pending by remember { mutableStateOf<IssuedLicenseEntity?>(null) }
+    var annulPending by remember { mutableStateOf<IssuedLicenseEntity?>(null) }
     var saving by remember { mutableStateOf(false) }
     val trash = mode == 3
     fun move(row: IssuedLicenseEntity, restore: Boolean) {
@@ -236,6 +238,21 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
             } finally {
                 saving = false
             }
+        }
+    }
+    fun annul(row: IssuedLicenseEntity) {
+        if (saving) return
+        saving = true
+        scope.launch {
+            try {
+                if (db.annulEmission(row.licenseId, System.currentTimeMillis() / 1000L)) {
+                    onTrashed(row.licenseId)
+                    Toast.makeText(context, "Emisión anulada. Vigencia recalculada.", Toast.LENGTH_LONG).show()
+                }
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                Toast.makeText(context, "No se pudo anular la emisión.", Toast.LENGTH_LONG).show()
+            } finally { saving = false }
         }
     }
     val filter = q.trim()
@@ -261,7 +278,7 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
                 Text(if (trash) "‹ Historial" else "Papelera")
             }
         }
-        SearchField(q) { q = it }
+        SearchField(q, "Nombre, teléfono o dispositivo") { q = it }
         if (trash) Text("Papelera · $count", fontWeight = FontWeight.SemiBold)
         else Row(Modifier.fillMaxWidth()) {
             listOf("Todas", "Por vencer ($soon)", "Sin vincular").forEachIndexed { index, label ->
@@ -282,6 +299,7 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
                         Column(Modifier.padding(12.dp)) {
                             Text(row.customerName + " · " + row.status(now), fontWeight = FontWeight.Bold,
                                 color = when {
+                                    row.annulledAt != null -> MaterialTheme.colorScheme.error
                                     row.replacedBy != null -> MaterialTheme.colorScheme.onSurfaceVariant
                                     row.isPerpetual -> MaterialTheme.colorScheme.primary
                                     row.days(now) <= 5L -> MaterialTheme.colorScheme.error
@@ -292,33 +310,42 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
                             Text(app + " · " + row.deviceCode, style = MaterialTheme.typography.bodySmall)
                             Text(formatDate(row.issuedAt) + " → " + formatDate(row.expiresAt),
                                 style = MaterialTheme.typography.bodySmall)
+                            row.annulledAt?.let {
+                                Text("Anulada el ${formatDate(it)} · excluida de renovaciones",
+                                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            }
                             if (trash) {
                                 Text("Eliminada el ${formatDate(row.deletedAt)}", style = MaterialTheme.typography.bodySmall)
                                 TextButton(onClick = { move(row, true) }, enabled = !saving) { Text("Restaurar") }
+                                if (row.annulledAt == null) TextButton(onClick = { annulPending = row }, enabled = !saving) {
+                                    Text("Anular emisión", color = MaterialTheme.colorScheme.error)
+                                }
                             } else {
-                                if (mode == 1) {
-                                    Text(client?.phone?.ifBlank { null } ?: "Falta teléfono")
-                                    row.remindedAt?.let { Text("Último aviso preparado · " + formatDate(it),
-                                        style = MaterialTheme.typography.bodySmall) }
-                                    Button(onClick = {
-                                        val stamp = System.currentTimeMillis() / 1000L
-                                        if (client != null && row.days(stamp) in 1L..10L) {
-                                            val remaining = if (row.days(stamp) == 1L) "1 día" else "${row.days(stamp)} días"
-                                            val deadline = if (formatDate(row.expiresAt) == formatDate(stamp)) "hoy" else "el ${formatDate(row.expiresAt)} (en $remaining)"
-                                            val message = "Hola, ${client.name} 👋 Tu licencia de *$app* vence $deadline. ¿Deseas renovarla ahora? " +
-                                                "Responde Sí o No. ¡Gracias!"
-                                            if (openChat(context, client, message)) scope.launch { dao.remind(row.licenseId, stamp) }
-                                        }
-                                    }, enabled = !client?.phone.isNullOrBlank()) { Text("Recordatorio") }
+                                if (row.annulledAt == null) {
+                                    if (mode == 1) {
+                                        Text(client?.phone?.ifBlank { null } ?: "Falta teléfono")
+                                        row.remindedAt?.let { Text("Último aviso preparado · " + formatDate(it),
+                                            style = MaterialTheme.typography.bodySmall) }
+                                        Button(onClick = {
+                                            val stamp = System.currentTimeMillis() / 1000L
+                                            if (client != null && row.days(stamp) in 1L..10L) {
+                                                val remaining = if (row.days(stamp) == 1L) "1 día" else "${row.days(stamp)} días"
+                                                val deadline = if (formatDate(row.expiresAt) == formatDate(stamp)) "hoy" else "el ${formatDate(row.expiresAt)} (en $remaining)"
+                                                val message = "Hola, ${client.name} 👋 Tu licencia de *$app* vence $deadline. ¿Deseas renovarla ahora? " +
+                                                    "Responde Sí o No. ¡Gracias!"
+                                                if (openChat(context, client, message)) scope.launch { dao.remind(row.licenseId, stamp) }
+                                            }
+                                        }, enabled = !client?.phone.isNullOrBlank()) { Text("Recordatorio") }
+                                    }
+                                    Row {
+                                        TextButton({ onShare(row) }) { Text("Compartir") }
+                                        TextButton({ onCopy(row) }) { Text("Copiar") }
+                                        TextButton({ picker = row }) { Text(if (client == null) "Vincular" else "Cambiar ficha") }
+                                    }
+                                    if (client == null) TextButton({ editor = row }) { Text("+ Crear cliente y vincular") }
                                 }
-                                Row {
-                                    TextButton({ onShare(row) }) { Text("Compartir") }
-                                    TextButton({ onCopy(row) }) { Text("Copiar") }
-                                    TextButton({ picker = row }) { Text(if (client == null) "Vincular" else "Cambiar ficha") }
-                                }
-                                if (client == null) TextButton({ editor = row }) { Text("+ Crear cliente y vincular") }
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    if (row.replacedBy == null && !row.isPerpetual && profiles.any { it.id == row.appId }) {
+                                    if (row.annulledAt == null && row.replacedBy == null && !row.isPerpetual && profiles.any { it.id == row.appId }) {
                                         TextButton({ renew(row) }) { Text("Renovar") }
                                     }
                                     Spacer(Modifier.weight(1f))
@@ -327,6 +354,9 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
                                         Icon(Icons.Default.DeleteOutline, contentDescription = null)
                                         Text(" Eliminar")
                                     }
+                                }
+                                if (row.annulledAt == null) TextButton(onClick = { annulPending = row }, enabled = !saving) {
+                                    Text("Anular emisión", color = MaterialTheme.colorScheme.error)
                                 }
                             }
                         }
@@ -340,6 +370,32 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
             Text("${page + 1} / $pages · $count")
             TextButton({ page++ }, enabled = page + 1 < pages) { Text("Siguiente ›") }
         }
+    }
+    annulPending?.let { row ->
+        var confirmed by remember(row.licenseId) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { annulPending = null },
+            title = { Text("¿Anular emisión?") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(row.customerName + " · " + row.product(profiles), fontWeight = FontWeight.Bold)
+                    Text(row.deviceCode)
+                    Text("Emitida el ${formatDate(row.issuedAt)} · vence ${formatDate(row.expiresAt)}")
+                    Text("Se excluirá esta emisión de los días pendientes y de los recordatorios. Si existe otra licencia anterior vigente, se recuperará su plazo.")
+                    Text("La anulación administrativa es permanente. No revoca un archivo entregado ni cambia el vencimiento de emisiones posteriores ya firmadas.")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = confirmed, onCheckedChange = { confirmed = it })
+                        Text("Confirmo que esta emisión fue un error y no se entregó al cliente.")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { annulPending = null; annul(row) }, enabled = confirmed && !saving) {
+                    Text("Anular emisión", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton({ annulPending = null }) { Text("Cancelar") } }
+        )
     }
     pending?.let { row ->
         AlertDialog(
@@ -371,3 +427,35 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
         scope.launch { db.withTransaction { dao.saveClient(c); dao.link(row.licenseId, c.id) } }
     } }
 }
+
+@Composable
+internal fun RenewalBasePicker(rows: List<IssuedLicenseEntity>, now: Long,
+    close: () -> Unit, choose: (IssuedLicenseEntity) -> Unit) {
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Licencia instalada") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Confirma con el cliente la licencia que tiene activada. LManager funciona sin conexión y no puede detectarla automáticamente.")
+                LazyColumn(Modifier.heightIn(max = 340.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(rows, key = { it.licenseId }) { row ->
+                        TextButton(onClick = { choose(row) }, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(row.customerName + if (row.isPerpetual) " · Permanente" else " · ${row.days(now)} días",
+                                    fontWeight = FontWeight.SemiBold)
+                                Text("Emitida ${preciseDate(row.issuedAt)} · vence ${preciseDate(row.expiresAt)}")
+                                Text("ID: ${row.licenseId.takeLast(8)}" + if (row.deletedAt != null) " · Papelera" else "",
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(close) { Text("Cancelar") } }
+    )
+}
+
+private fun preciseDate(epoch: Long?): String =
+    epoch?.let { java.text.SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.getDefault()).format(java.util.Date(it * 1000L)) }
+        ?: "Sin vencimiento"

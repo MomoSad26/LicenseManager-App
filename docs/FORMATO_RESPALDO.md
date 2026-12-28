@@ -14,11 +14,11 @@ Los respaldos individuales conservan el formato `LMANAGER-IDENTITY-BACKUP` v1. C
 
 La autoridad raíz no se incluye en un respaldo individual.
 
-## Respaldo completo v3 (recomendado)
+## Respaldo completo v4 (recomendado)
 
-El respaldo completo usa el formato `LMANAGER-FULL-BACKUP`, versión 3, y contiene en un único archivo cifrado:
+El respaldo completo usa el formato `LMANAGER-FULL-BACKUP`, versión 4, y contiene en un único archivo cifrado:
 
-- Clientes con teléfonos opcionales, historial íntegro de licencias, vínculos, sustituciones y última preparación de recordatorio.
+- Clientes con teléfonos opcionales, historial íntegro de licencias, vínculos, sustituciones y última preparación de recordatorio, papelera y anulaciones administrativas.
 - Todos los perfiles de aplicaciones registrados.
 - La clave privada y pública de emisión de cada perfil.
 - La identidad de la autoridad raíz (clave privada PKCS#8, clave pública SPKI y huella).
@@ -38,7 +38,7 @@ Parámetros criptográficos:
 | Contraseña | mínimo 12 caracteres |
 | Tamaño máximo | 10 MiB |
 
-El AAD es `LMANAGER-FULL-BACKUP|3|PBKDF2WithHmacSHA256|600000|AES-256-GCM`.
+El AAD es `LMANAGER-FULL-BACKUP|4|PBKDF2WithHmacSHA256|600000|AES-256-GCM`.
 
 Antes de restaurar, LManager descifra el contenido, valida los perfiles y Package IDs, verifica todas las parejas privada/pública ECDSA P-256 y comprueba que la huella de la autoridad raíz corresponda a su clave pública. Solo después importa las identidades.
 
@@ -56,11 +56,13 @@ Restaurar este respaldo completo permite que LManager vuelva a emitir licencias 
 
 ### Compatibilidad
 
+La versión 4 conserva el historial de v3 y añade annulledAt a cada emisión. La anulación se guarda en segundos UTC. En versiones anteriores no existe ese dato. Para abrir v4 se necesita LManager 1.2.3 o posterior.
+
 La versión 3 añade los arreglos clients e history al contenido cifrado. La versión 2 sigue siendo válida para recuperar raíz y perfiles. Las versiones 1 y 2 no traen agenda ni historial. Cada versión usa su propio número en el AAD. Para abrir v3 usa LManager 1.2.0 o posterior.
 
 Al importar se conservan los clientes y licencias locales con el mismo identificador y se agregan los registros ausentes. No se fusionan personas por nombre. Los perfiles con el mismo identificador se reemplazan. La escritura de Room es transaccional, aunque la importación de claves ocurre por separado. La espera temporal de emisión y la contraseña maestra no se transfieren.
 
-LManager continúa aceptando respaldos completos v1. Estos contienen perfiles e identidades de emisión, pero no la autoridad raíz. Si se restaura un respaldo v1, no se recupera la raíz anterior; para mantener la confianza de clientes existentes se necesita un respaldo completo v2 o v3 de la instalación que creó la raíz.
+LManager continúa aceptando respaldos completos v1. Estos contienen perfiles e identidades de emisión, pero no la autoridad raíz. Si se restaura un respaldo v1, no se recupera la raíz anterior; para mantener la confianza de clientes existentes se necesita un respaldo completo v2, v3 o v4 de la instalación que creó la raíz.
 
 Los respaldos individuales v1 siguen siendo válidos para recuperar una sola identidad de aplicación, pero no sustituyen al respaldo completo cuando se necesita recuperar la autoridad raíz.
 
@@ -75,3 +77,7 @@ Los respaldos individuales v1 siguen siendo válidos para recuperar una sola ide
 ### Papelera del historial
 
 El campo opcional `deletedAt` conserva la fecha de eliminación en segundos UTC en cada registro de history. La ausencia de este campo en un respaldo v3 anterior indica una entrada visible. La restauración conserva el estado local cuando el identificador ya existe. Las licencias en papelera se incluyen en el respaldo cifrado y siguen aportando su vigencia a las renovaciones.
+
+### Anulaciones y restauración
+
+La fecha opcional `annulledAt` se guarda dentro del ciphertext autenticado de v4. Si existe, la emisión queda fuera de los cálculos de vigencia y recordatorios, con independencia de deletedAt. Al importar se conservan las anulaciones ya existentes. Se incorporan las del respaldo cuando coincide el identificador y el JSON firmado, y se recalculan las relaciones de vigencia de los dispositivos afectados en la misma transacción Room. Una restauración de una copia antigua en una instalación vacía no puede reconstruir anulaciones posteriores al respaldo. No hay revocación offline de archivos ya distribuidos.

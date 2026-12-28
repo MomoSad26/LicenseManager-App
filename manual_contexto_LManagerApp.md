@@ -197,7 +197,7 @@ Se registra nombre y Package ID. LManager genera UUID y clave individual. En Apl
 - **Crear respaldo** y **Verificar respaldo** por perfil.
 - **Respaldo completo** y **Restaurar respaldo**.
 
-El respaldo completo v3 es el archivo que se debe conservar para reinstalaciones.
+El respaldo completo v4 es el archivo que se debe conservar para reinstalaciones.
 
 ### Emitir
 
@@ -226,9 +226,9 @@ Las claves privadas individuales y raíz se guardan cifradas en el almacenamient
 
 El archivo .lmbak individual conserva el formato LMANAGER-IDENTITY-BACKUP v1. Incluye solo la identidad de un perfil y sus metadatos. No incluye autoridad raíz, otros perfiles ni historial. Sigue siendo útil para recuperar una clave individual, pero no restaura la raíz de confianza.
 
-### 8.3 Respaldo completo v3
+### 8.3 Respaldo completo v4
 
-Formato: LMANAGER-FULL-BACKUP, versión 3.
+Formato: LMANAGER-FULL-BACKUP, versión 4.
 
 Incluye dentro del ciphertext:
 - clientes, teléfonos, historial, relaciones y fecha del último aviso preparado;
@@ -251,7 +251,7 @@ Antes de importar, se descifra y valida el contenido, metadatos, huellas y parej
 
 ### 8.4 Recuperación después de reinstalación
 
-1. Antes de desinstalar, crear **Respaldo completo** v3.
+1. Antes de desinstalar, crear **Respaldo completo** v4.
 2. Mantener al menos dos copias externas del archivo y almacenar la contraseña por separado.
 3. Después de reinstalar, usar **Restaurar respaldo** y seleccionar el respaldo completo.
 4. Comprobar que se recuperaron la raíz y los perfiles antes de emitir licencias.
@@ -267,12 +267,12 @@ El respaldo completo no incluye contraseña maestra, preferencias ni credenciale
 - En **Clientes → Sin vincular**, revisa los nombres históricos y sus dispositivos. Pulsa **Vincular** para elegir una ficha o **Crear cliente y vincular** para registrar al titular de esa licencia. Repite para cada registro. El sistema no fusiona nombres iguales. Puedes corregir la asociación en **Cambiar ficha**.
 - En **Emitir**, la lupa permite elegir una ficha. Escribir o editar el nombre manualmente deja la emisión sin vincular. El teléfono y el identificador interno no se incluyen en el archivo .lic. Tras una emisión correcta hay una espera global de 30 segundos. Puedes copiar y compartir durante la espera.
 - **Historial** muestra diez resultados por página. Filtra por aplicación, nombre o teléfono. **Por vencer** incluye los próximos diez días, en orden de urgencia. El botón **Recordatorio** requiere una ficha con teléfono y prepara el mensaje de WhatsApp. Confirma tú el envío. La fecha de preparación no acredita entrega.
-- Usa **Renovar** para precargar los datos. Revisa la duración antes de firmar. Para el mismo perfil de aplicación y código de dispositivo se toma el mayor vencimiento no sustituido, incluso si el nombre o la ficha cambian. No se suman licencias solapadas entre sí. Antes de firmar comprueba el desglose de días pendientes y nuevos. Si falta historial, recupera el respaldo completo v3 antes de renovar. Si sigue vigente, los días se añaden al vencimiento anterior. Si ya venció, se cuentan desde ahora. La fecha de emisión sigue siendo la real y durationDays refleja el plazo añadido. Las anteriores vigentes de esa instalación se conservan como renovadas y deja de generar avisos. Entrega el nuevo archivo al cliente para que lo importe. LManager no revoca archivos ya entregados.
-- La base Room migra de 1 o 2 a 3 conservando las licencias originales. Crea un **Respaldo completo v3** nuevo después de actualizar y guarda el archivo y su contraseña por separado. Las copias previas no contienen la agenda ni el historial.
+- Usa **Renovar** para precargar los datos. Revisa la duración antes de firmar. Para el mismo perfil de aplicación y código de dispositivo se toma el mayor vencimiento no anulado, incluso si el nombre o la ficha cambian. No se suman licencias solapadas entre sí. Antes de firmar comprueba el desglose de días pendientes y nuevos. Si falta historial, recupera el respaldo completo v3 antes de renovar. Si sigue vigente, los días se añaden al vencimiento anterior. Si ya venció, se cuentan desde ahora. La fecha de emisión sigue siendo la real y durationDays refleja el plazo añadido. Las anteriores vigentes de esa instalación se conservan como renovadas y deja de generar avisos. Entrega el nuevo archivo al cliente para que lo importe. LManager no revoca archivos ya entregados.
+- La base Room migra de 1, 2 o 3 a 4 conservando las licencias originales. Crea un **Respaldo completo v4** nuevo después de actualizar y guarda el archivo y su contraseña por separado. Las copias previas no contienen la agenda ni el historial.
 
 ## 9. Modelo de datos Room
 
-Base local lmanager.db v3. Client se guarda en clients. IssueGuard en issue_guard controla la pausa entre firmas. issued_licenses incorpora clientId, replacedBy, remindedAt y deletedAt opcionales. Las copias completas v1 y v2 se siguen admitiendo.
+Base local lmanager.db v4. Client se guarda en clients. IssueGuard en issue_guard controla la pausa entre firmas. issued_licenses incorpora clientId, replacedBy, remindedAt, deletedAt y annulledAt opcionales. Las copias completas v1 y v2 se siguen admitiendo.
 
 ### AppProfileEntity — app_profiles
 
@@ -379,3 +379,15 @@ En **Historial**, pulsa **Eliminar** en la licencia y revisa el cliente, la apli
 El borrado es reversible. La ficha del cliente conserva la información de vigencia. El archivo entregado sigue funcionando y los días pendientes siguen contando cuando vuelvas a emitir para la misma aplicación y dispositivo. No utilices la papelera para anular una emisión equivocada o revocar una licencia. Restaurar tampoco amplía el plazo ni vuelve a activar una emisión sustituida.
 
 Los respaldos completos nuevos incluyen la papelera. Al reinstalar con un respaldo anterior a la eliminación, la entrada puede aparecer de nuevo. Al combinar datos, prevalece el estado local de cada licencia ya existente.
+
+## Anular una emisión y confirmar la base · 1.2.3
+
+**Eliminar** pasa la fila a una papelera recuperable y mantiene su vigencia. **Anular emisión** es una exclusión administrativa irreversible en LManager. Úsala solo para emisiones erróneas que no entregaste. Esta acción no revoca licencias offline ni cambia ningún vencimiento ya firmado.
+
+1. En Historial (o Papelera), busca por dispositivo y aplicación. Identifica la emisión equivocada por su fecha, cliente y vencimiento. Pulsa **Anular emisión**, lee la confirmación y confirma que no se entregó.
+2. Se registra la fecha de anulación y se deshabilita copiar/compartir esa emisión. Sale de las licencias vigentes del cliente, de Por vencer y de las candidatas a renovación. La fila y su documento firmado se conservan para auditoría.
+3. La vigencia local se recalcula para ese perfil y dispositivo usando el mayor vencimiento no anulado, incluso si la licencia anterior figuraba como renovada. Se recuperan los vínculos de vigencia y los recordatorios si corresponde. Una emisión posterior no anulada conserva todo su plazo firmado.
+4. En Emitir, selecciona el perfil y el código del dispositivo, y confirma en **Seleccionar licencia base** cuál tiene realmente instalada el cliente. Se muestran fecha y hora, vencimiento, días restantes e identificador. Si hay otra emisión no anulada de mayor vigencia, revisa el historial y anula la equivocada antes de continuar. No se descuenta tiempo de una licencia legítima sin confirmación. Si no queda una licencia vigente, el plazo nuevo comienza al emitir.
+5. Revisa el desglose antes de firmar. Ejemplo: una emisión errónea de 27 días no entregada se anula, quedan los 20 días legítimos, compras 7, el nuevo vencimiento es el anterior + 7 días. El archivo v2 y las claves siguen siendo compatibles.
+
+**Respaldos.** Crea un respaldo completo v4 nuevo tras actualizar y después de anular emisiones. Contiene los registros anulados, su fecha y el estado de papelera, además de la raíz, perfiles y clientes. Al fusionar respaldos, una anulación registrada prevalece sobre copias anteriores de la misma licencia. Si reinstalas desde una copia creada antes de anular, no se podrá recuperar esa anulación. Las versiones completas v1, v2 y v3 siguen siendo importables; para leer v4 necesitas LManager 1.2.3 o posterior.

@@ -1,6 +1,6 @@
 # PROMPT MAESTRO — INTEGRACIÓN OBLIGATORIA DE LICENCIAS LMANAGER
 
-**Versión 2.2 — Activación, protección del reloj y renovación sin pérdida de días**
+**Versión 2.3 — Activación, protección del reloj y renovación con licencia base confirmada**
 
 Quiero que esta aplicación incluya un sistema de licencias obligatorio, integrado desde el principio, compatible con mi infraestructura existente de LManager.
 
@@ -701,11 +701,11 @@ Usa el singular para un día y «Vence hoy» cuando corresponda. **Renovar ahora
 
 #### Qué calcula LManager
 
-Consulta el contrato [FORMATO_LICENCIA.md](https://github.com/MomoSad26/LicenseManager-App/blob/main/docs/FORMATO_LICENCIA.md) y la lógica de emisión de LManager 1.2.1 o posterior. Estas reglas describen el comportamiento esperado del emisor. Para integrar una app cliente, mantén los repositorios de referencia en modo de lectura.
+Consulta el contrato [FORMATO_LICENCIA.md](https://github.com/MomoSad26/LicenseManager-App/blob/main/docs/FORMATO_LICENCIA.md) y la lógica de emisión de LManager 1.2.3 o posterior. Estas reglas describen el comportamiento esperado del emisor. Para integrar una app cliente, mantén los repositorios de referencia en modo de lectura.
 
 - En licencias temporales, `durationDays` representa los días **adicionales** comprados. `issuedAt` es el instante real de emisión. `expiresAt` contiene el vencimiento final firmado. El contrato sigue siendo LMANAGER-LICENSE v2.
 - La vigencia se identifica por el mismo perfil de producto y código de dispositivo. El nombre escrito, el teléfono o la ficha elegida pueden cambiar. No uses esos campos para decidir si se conservan los días.
-- Entre varias emisiones temporales no sustituidas de la misma instalación se elige el mayor vencimiento vigente. No se suman los períodos solapados. No se reduce una licencia permanente a temporal.
+- Entre varias emisiones temporales de la misma instalación se conserva el mayor vencimiento vigente no anulado, aunque el registro anterior figurara como sustituido. LManager exige confirmar la licencia base instalada y, si hay otra emisión de mayor vigencia no entregada, anularla antes de firmar. La papelera por sí sola no excluye días. No se suman períodos solapados ni se reduce una permanente a temporal. La anulación administrativa no modifica ni revoca documentos ya entregados y queda registrada en el respaldo completo v4.
 - Con una licencia temporal vigente, la base es su vencimiento. Sin plazo vigente, la base es el instante de emisión. El emisor calcula `expiresAt = base + durationDays × 86400` en segundos UTC.
 - Antes de firmar, el emisor debe permitir comprobar los días pendientes, los adicionales, el total y el vencimiento. Si el cliente tiene una licencia activa y LManager no encuentra plazo pendiente, revisa el perfil, el dispositivo y el historial o respaldo antes de emitir.
 

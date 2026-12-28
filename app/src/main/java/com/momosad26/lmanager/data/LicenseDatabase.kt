@@ -13,6 +13,7 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.withTransaction
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "app_profiles")
@@ -40,7 +41,8 @@ data class IssuedLicenseEntity(
     val clientId: String? = null,
     val replacedBy: String? = null,
     val remindedAt: Long? = null,
-    val deletedAt: Long? = null
+    val deletedAt: Long? = null,
+    val annulledAt: Long? = null
 )
 
 @Entity(tableName = "clients")
@@ -58,10 +60,10 @@ data class IssueGuard(@PrimaryKey val id: Int = 1, val boot: Int, val elapsed: L
 private const val FILTER = """
  FROM issued_licenses l LEFT JOIN clients c ON c.id = l.clientId
  WHERE (:app IS NULL OR l.appId = :app)
- AND (instr(lower(l.customerName),lower(:q)) > 0 OR instr(lower(c.name),lower(:q)) > 0 OR instr(c.phone,:q) > 0)
+ AND (instr(lower(l.customerName),lower(:q)) > 0 OR instr(lower(c.name),lower(:q)) > 0 OR instr(c.phone,:q) > 0 OR instr(lower(l.deviceCode),lower(:q)) > 0)
  AND ((:mode = 3 AND l.deletedAt IS NOT NULL) OR
-      (l.deletedAt IS NULL AND (:mode = 0 OR (:mode = 1 AND l.replacedBy IS NULL AND l.expiresAt > :now
- AND l.expiresAt <= :now + 864000) OR (:mode = 2 AND l.clientId IS NULL))))
+      (l.deletedAt IS NULL AND (:mode = 0 OR (:mode = 1 AND l.annulledAt IS NULL AND l.replacedBy IS NULL AND l.expiresAt > :now
+ AND l.expiresAt <= :now + 864000) OR (:mode = 2 AND l.annulledAt IS NULL AND l.clientId IS NULL))))
 """
 
 @Dao
@@ -121,14 +123,29 @@ interface LicenseDao {
     @Query("SELECT * FROM issued_licenses WHERE clientId = :id ORDER BY issuedAt DESC")
     fun licenses(id: String): Flow<List<IssuedLicenseEntity>>
 
-    @Query("SELECT * FROM issued_licenses WHERE appId = :app AND deviceCode = :device AND replacedBy IS NULL ORDER BY isPerpetual DESC, expiresAt DESC, issuedAt DESC, licenseId DESC LIMIT 1")
+    @Query("SELECT * FROM issued_licenses WHERE appId = :app AND deviceCode = :device AND annulledAt IS NULL ORDER BY isPerpetual DESC, expiresAt DESC, issuedAt DESC, licenseId DESC LIMIT 1")
     fun latest(app: String, device: String): Flow<IssuedLicenseEntity?>
 
-    @Query("SELECT * FROM issued_licenses WHERE appId = :app AND deviceCode = :device AND replacedBy IS NULL ORDER BY isPerpetual DESC, expiresAt DESC, issuedAt DESC, licenseId DESC LIMIT 1")
+    @Query("SELECT * FROM issued_licenses WHERE appId = :app AND deviceCode = :device AND annulledAt IS NULL ORDER BY isPerpetual DESC, expiresAt DESC, issuedAt DESC, licenseId DESC LIMIT 1")
     suspend fun current(app: String, device: String): IssuedLicenseEntity?
 
+    @Query("SELECT * FROM issued_licenses WHERE appId = :app AND deviceCode = :device AND annulledAt IS NULL ORDER BY isPerpetual DESC, expiresAt DESC, issuedAt DESC, licenseId DESC")
+    fun renewalCandidates(app: String, device: String): Flow<List<IssuedLicenseEntity>>
+
+    @Query("SELECT * FROM issued_licenses WHERE licenseId = :id")
+    suspend fun byId(id: String): IssuedLicenseEntity?
+
+    @Query("UPDATE issued_licenses SET annulledAt = :stamp WHERE licenseId = :id AND annulledAt IS NULL")
+    suspend fun annulLicense(id: String, stamp: Long): Int
+
+    @Query("UPDATE issued_licenses SET replacedBy = NULL WHERE appId = :app AND deviceCode = :device AND replacedBy IN (SELECT licenseId FROM issued_licenses WHERE annulledAt IS NOT NULL)")
+    suspend fun clearAnnulledLinks(app: String, device: String)
+
+    @Query("UPDATE issued_licenses SET replacedBy = NULL WHERE licenseId = :id AND annulledAt IS NULL")
+    suspend fun clearReplacement(id: String)
+
     @Query("""UPDATE issued_licenses SET replacedBy = :next
-        WHERE appId = :app AND deviceCode = :device AND replacedBy IS NULL
+        WHERE appId = :app AND deviceCode = :device AND annulledAt IS NULL
           AND licenseId != :next AND (isPerpetual = 1 OR expiresAt > :now)""")
     suspend fun supersedeActive(app: String, device: String, next: String, now: Long): Int
 
@@ -154,7 +171,7 @@ interface LicenseDao {
     suspend fun insertLicense(license: IssuedLicenseEntity)
 }
 
-@Database(entities = [AppProfileEntity::class, IssuedLicenseEntity::class, Client::class, IssueGuard::class], version = 3, exportSchema = false)
+@Database(entities = [AppProfileEntity::class, IssuedLicenseEntity::class, Client::class, IssueGuard::class], version = 4, exportSchema = false)
 abstract class LicenseDatabase : RoomDatabase() {
     abstract fun licenseDao(): LicenseDao
 
@@ -181,7 +198,29 @@ abstract class LicenseDatabase : RoomDatabase() {
                     override fun migrate(db: SupportSQLiteDatabase) {
                         db.execSQL("ALTER TABLE issued_licenses ADD COLUMN deletedAt INTEGER")
                     }
+                }, object : Migration(3, 4) {
+                    override fun migrate(db: SupportSQLiteDatabase) {
+                        db.execSQL("ALTER TABLE issued_licenses ADD COLUMN annulledAt INTEGER")
+                    }
                 }).build().also { INSTANCE = it }
             }
     }
+}
+
+/** Reconcile only local bookkeeping. Signed license JSON and dates are never rewritten. */
+suspend fun LicenseDao.reconcileEntitlement(app: String, device: String, now: Long) {
+    clearAnnulledLinks(app, device)
+    val best = current(app, device) ?: return
+    clearReplacement(best.licenseId)
+    if (best.isPerpetual || (best.expiresAt ?: 0L) > now) {
+        supersedeActive(app, device, best.licenseId, now)
+    }
+}
+
+suspend fun LicenseDatabase.annulEmission(id: String, stamp: Long): Boolean = withTransaction {
+    val dao = licenseDao()
+    val row = dao.byId(id) ?: return@withTransaction false
+    if (dao.annulLicense(id, stamp) != 1) return@withTransaction false
+    dao.reconcileEntitlement(row.appId, row.deviceCode, stamp)
+    true
 }

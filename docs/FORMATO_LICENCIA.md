@@ -95,6 +95,8 @@ Usar el [reloj de licencias](../android-license-sdk/README.md) para todos los ca
 
 ## Renovación anticipada
 
-Para una licencia temporal, durationDays expresa los días adicionales comprados. El emisor suma esos días al mayor vencimiento vigente del mismo perfil y dispositivo o al instante actual si ya venció. El nombre y la ficha son editables y no determinan la vigencia. Siete días pendientes más veinte adicionales dan veintisiete días si se importa inmediatamente.
+Para una licencia temporal, durationDays expresa los días adicionales comprados. El emisor suma esos días al mayor vencimiento vigente no anulado del mismo perfil y dispositivo o al instante actual si ya venció. El nombre y la ficha son editables y no determinan la vigencia. Siete días pendientes más veinte adicionales dan veintisiete días si se importa inmediatamente.
 
 El receptor debe conservar la licencia vigente si el nuevo expiresAt no cubre su vencimiento más durationDays × 86400 segundos. Nunca modificar el vencimiento firmado localmente. Para subsanar una renovación ya importada que perdió tiempo, emitir únicamente el tiempo que falta sobre la última licencia y comprobar la fecha final antes de firmar.
+
+El emisor 1.2.3 exige confirmar la licencia instalada cuando existe vigencia en su historial. Las emisiones anuladas administrativamente quedan excluidas de futuras renovaciones. Las entradas en papelera conservan su plazo salvo que también se anulen. Una anulación no modifica el contrato v2 ni revoca offline el documento firmado. Consulta [el manual de LManager](../manual_contexto_LManagerApp.md#anular-una-emisión-y-confirmar-la-base--123).
