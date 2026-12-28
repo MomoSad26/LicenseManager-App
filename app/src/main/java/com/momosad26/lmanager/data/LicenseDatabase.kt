@@ -119,7 +119,7 @@ interface LicenseDao {
     @Query("UPDATE issued_licenses SET deletedAt = NULL WHERE licenseId = :id AND deletedAt IS NOT NULL")
     suspend fun restoreLicense(id: String): Int
 
-    // The client and renewal queries intentionally retain entitlements in the trash.
+    // Trashed licenses remain in history but never count as renewal candidates.
     @Query("SELECT * FROM issued_licenses WHERE clientId = :id ORDER BY issuedAt DESC")
     fun licenses(id: String): Flow<List<IssuedLicenseEntity>>
 
@@ -129,7 +129,7 @@ interface LicenseDao {
     @Query("SELECT * FROM issued_licenses WHERE appId = :app AND deviceCode = :device AND annulledAt IS NULL ORDER BY isPerpetual DESC, expiresAt DESC, issuedAt DESC, licenseId DESC LIMIT 1")
     suspend fun current(app: String, device: String): IssuedLicenseEntity?
 
-    @Query("SELECT * FROM issued_licenses WHERE appId = :app AND deviceCode = :device AND annulledAt IS NULL ORDER BY isPerpetual DESC, expiresAt DESC, issuedAt DESC, licenseId DESC")
+    @Query("SELECT * FROM issued_licenses WHERE appId = :app AND deviceCode = :device AND deletedAt IS NULL AND annulledAt IS NULL ORDER BY isPerpetual DESC, expiresAt DESC, issuedAt DESC, licenseId DESC")
     fun renewalCandidates(app: String, device: String): Flow<List<IssuedLicenseEntity>>
 
     @Query("SELECT * FROM issued_licenses WHERE licenseId = :id")
