@@ -76,7 +76,7 @@ Los respaldos individuales v1 siguen siendo válidos para recuperar una sola ide
 
 ### Papelera del historial
 
-El campo opcional `deletedAt` conserva la fecha de eliminación en segundos UTC en cada registro de history. La ausencia de este campo en un respaldo v3 anterior indica una entrada visible. La restauración conserva el estado local cuando el identificador ya existe. Las licencias en papelera se incluyen en el respaldo cifrado y siguen aportando su vigencia a las renovaciones.
+El campo opcional `deletedAt` conserva la fecha de eliminación en segundos UTC en cada registro de history. La ausencia de este campo en un respaldo v3 anterior indica una entrada visible. La restauración conserva el estado local cuando el identificador ya existe. Las licencias en papelera se incluyen en el respaldo cifrado para conservar su estado reversible, pero se excluyen del cálculo de renovaciones mientras `deletedAt` tenga valor. Al restaurarlas, se limpia el estado de papelera y pueden volver a considerarse según las reglas de vigencia. La papelera no revoca archivos `.lic` ya distribuidos. La eliminación automática después de 30 días no forma parte de esta regla y queda pendiente.
 
 ### Anulaciones y restauración
 

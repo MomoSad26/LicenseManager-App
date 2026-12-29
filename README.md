@@ -67,13 +67,13 @@ Para integrar LManager en una nueva aplicación, consulta el [prompt maestro de 
 
 En **Historial**, pulsa **Eliminar** en la licencia y revisa el cliente, la aplicación, el dispositivo y la emisión antes de confirmar. Solo se mueve esa entrada. Sale de **Todas**, **Por vencer** y **Sin vincular** y deja de generar recordatorios. Para recuperarla, abre **Historial → Papelera → Restaurar**. Se aplican los filtros de nombre, teléfono y aplicación. Si no la encuentras, borra la búsqueda y selecciona todas las aplicaciones.
 
-El borrado es reversible. La ficha del cliente conserva la información de vigencia. El archivo entregado sigue funcionando y los días pendientes siguen contando cuando vuelvas a emitir para la misma aplicación y dispositivo. No utilices la papelera para anular una emisión equivocada o revocar una licencia. Restaurar tampoco amplía el plazo ni vuelve a activar una emisión sustituida.
+El borrado es reversible. La ficha del cliente conserva el historial, pero una licencia en la papelera queda excluida del cálculo de renovaciones y no puede usarse como licencia base. El archivo `.lic` ya entregado al cliente sigue funcionando: mover el registro a la papelera en LManager no revoca licencias offline. Al restaurar el registro, vuelve a estar disponible para futuras renovaciones, siempre respetando su vencimiento firmado. No utilices la papelera para anular una emisión equivocada o revocar una licencia. Restaurar tampoco amplía el plazo ni vuelve a activar una emisión sustituida.
 
 Los respaldos completos nuevos incluyen la papelera. Al reinstalar con un respaldo anterior a la eliminación, la entrada puede aparecer de nuevo. Al combinar datos, prevalece el estado local de cada licencia ya existente.
 
 ## Anular una emisión y confirmar la base · 1.2.3
 
-**Eliminar** pasa la fila a una papelera recuperable y mantiene su vigencia. **Anular emisión** es una exclusión administrativa irreversible en LManager. Úsala solo para emisiones erróneas que no entregaste. Esta acción no revoca licencias offline ni cambia ningún vencimiento ya firmado.
+**Eliminar** mueve la fila a una papelera recuperable y la excluye de futuras renovaciones mientras permanezca allí. **Anular emisión** es una exclusión administrativa irreversible en LManager. Úsala solo para emisiones erróneas que no entregaste. Esta acción no revoca licencias offline ni cambia ningún vencimiento ya firmado.
 
 1. En Historial (o Papelera), busca por dispositivo y aplicación. Identifica la emisión equivocada por su fecha, cliente y vencimiento. Pulsa **Anular emisión**, lee la confirmación y confirma que no se entregó.
 2. Se registra la fecha de anulación y se deshabilita copiar/compartir esa emisión. Sale de las licencias vigentes del cliente, de Por vencer y de las candidatas a renovación. La fila y su documento firmado se conservan para auditoría.

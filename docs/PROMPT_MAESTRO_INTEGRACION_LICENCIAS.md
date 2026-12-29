@@ -1048,3 +1048,8 @@ La recuperación de un bloqueo temporal debe ser automática cuando se restablez
 Mantén la compatibilidad con mi infraestructura actual de LManager y con las futuras actualizaciones de la app.
 
 Procede con la implementación completa.
+
+
+## Regla del emisor LManager: licencias en papelera
+
+En LManager, una licencia marcada con `deletedAt` permanece disponible para restauración e historial, pero se excluye de las renovaciones y no debe ser seleccionable como licencia base mientras siga en la papelera. Si se restaura, vuelve a estar disponible según su vencimiento firmado y el resto de las reglas del emisor. Mover un registro a la papelera no revoca el archivo `.lic` que ya recibió el cliente. La purga automática a los 30 días está pendiente y no se debe asumir implementada. Esta regla pertenece al emisor y no cambia el contrato criptográfico LMANAGER-LICENSE v2.
