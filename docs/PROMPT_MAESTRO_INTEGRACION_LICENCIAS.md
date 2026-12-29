@@ -1053,3 +1053,7 @@ Procede con la implementación completa.
 ## Regla del emisor LManager: licencias en papelera
 
 En LManager, una licencia marcada con `deletedAt` permanece disponible para restauración e historial, pero se excluye de las renovaciones y no debe ser seleccionable como licencia base mientras siga en la papelera. Si se restaura, vuelve a estar disponible según su vencimiento firmado y el resto de las reglas del emisor. Mover un registro a la papelera no revoca el archivo `.lic` que ya recibió el cliente. La purga automática a los 30 días está pendiente y no se debe asumir implementada. Esta regla pertenece al emisor y no cambia el contrato criptográfico LMANAGER-LICENSE v2.
+
+### Papelera en LManager
+
+El emisor excluye las emisiones con `deletedAt` de la selección de licencia base y del cálculo de renovación. Al restaurar, quedan de nuevo disponibles según la vigencia firmada. El movimiento a papelera no revoca archivos offline ya entregados. La purga automática a los 30 días está pendiente y no debe presentarse como implementada.

@@ -81,3 +81,6 @@ El campo opcional `deletedAt` conserva la fecha de eliminación en segundos UTC 
 ### Anulaciones y restauración
 
 La fecha opcional `annulledAt` se guarda dentro del ciphertext autenticado de v4. Si existe, la emisión queda fuera de los cálculos de vigencia y recordatorios, con independencia de deletedAt. Al importar se conservan las anulaciones ya existentes. Se incorporan las del respaldo cuando coincide el identificador y el JSON firmado, y se recalculan las relaciones de vigencia de los dispositivos afectados en la misma transacción Room. Una restauración de una copia antigua en una instalación vacía no puede reconstruir anulaciones posteriores al respaldo. No hay revocación offline de archivos ya distribuidos.
+
+
+La política del emisor es reversible: los elementos con `deletedAt` se conservan en respaldo, quedan fuera de la selección/cálculo de renovaciones, y vuelven a considerarse al restaurarlos. No hay purga automática a los 30 días implementada.

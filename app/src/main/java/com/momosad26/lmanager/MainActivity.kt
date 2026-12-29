@@ -485,7 +485,7 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                                                     it.isPerpetual || (it.expiresAt ?: 0L) > currentTime
                                                 }
                                                 val old = baseId?.let { dao.byId(it) }
-                                                if (baseId != null) require(old != null && old.annulledAt == null &&
+                                                if (baseId != null) require(old != null && old.deletedAt == null && old.annulledAt == null &&
                                                     old.appId == profile.id && old.deviceCode == device) {
                                                     "La licencia base cambió. Selecciónala nuevamente."
                                                 }

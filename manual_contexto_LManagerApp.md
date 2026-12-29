@@ -391,3 +391,8 @@ Los respaldos completos nuevos incluyen la papelera. Al reinstalar con un respal
 5. Revisa el desglose antes de firmar. Ejemplo: una emisión errónea de 27 días no entregada se anula, quedan los 20 días legítimos, compras 7, el nuevo vencimiento es el anterior + 7 días. El archivo v2 y las claves siguen siendo compatibles.
 
 **Respaldos.** Crea un respaldo completo v4 nuevo tras actualizar y después de anular emisiones. Contiene los registros anulados, su fecha y el estado de papelera, además de la raíz, perfiles y clientes. Al fusionar respaldos, una anulación registrada prevalece sobre copias anteriores de la misma licencia. Si reinstalas desde una copia creada antes de anular, no se podrá recuperar esa anulación. Las versiones completas v1, v2 y v3 siguen siendo importables; para leer v4 necesitas LManager 1.2.3 o posterior.
+
+
+### Regla de la papelera y renovaciones
+
+Las licencias con `deletedAt` quedan fuera de la selección de licencia base y del cálculo de renovaciones. Restaurar limpia `deletedAt` y permite considerarlas otra vez según su vigencia firmada. Esto solo cambia el estado local del emisor; no revoca archivos `.lic` ya entregados. La eliminación automática a los 30 días aún no está implementada.

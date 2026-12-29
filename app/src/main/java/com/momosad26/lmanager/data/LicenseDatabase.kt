@@ -123,10 +123,10 @@ interface LicenseDao {
     @Query("SELECT * FROM issued_licenses WHERE clientId = :id ORDER BY issuedAt DESC")
     fun licenses(id: String): Flow<List<IssuedLicenseEntity>>
 
-    @Query("SELECT * FROM issued_licenses WHERE appId = :app AND deviceCode = :device AND annulledAt IS NULL ORDER BY isPerpetual DESC, expiresAt DESC, issuedAt DESC, licenseId DESC LIMIT 1")
+    @Query("SELECT * FROM issued_licenses WHERE appId = :app AND deviceCode = :device AND deletedAt IS NULL AND annulledAt IS NULL ORDER BY isPerpetual DESC, expiresAt DESC, issuedAt DESC, licenseId DESC LIMIT 1")
     fun latest(app: String, device: String): Flow<IssuedLicenseEntity?>
 
-    @Query("SELECT * FROM issued_licenses WHERE appId = :app AND deviceCode = :device AND annulledAt IS NULL ORDER BY isPerpetual DESC, expiresAt DESC, issuedAt DESC, licenseId DESC LIMIT 1")
+    @Query("SELECT * FROM issued_licenses WHERE appId = :app AND deviceCode = :device AND deletedAt IS NULL AND annulledAt IS NULL ORDER BY isPerpetual DESC, expiresAt DESC, issuedAt DESC, licenseId DESC LIMIT 1")
     suspend fun current(app: String, device: String): IssuedLicenseEntity?
 
     @Query("SELECT * FROM issued_licenses WHERE appId = :app AND deviceCode = :device AND deletedAt IS NULL AND annulledAt IS NULL ORDER BY isPerpetual DESC, expiresAt DESC, issuedAt DESC, licenseId DESC")

@@ -100,3 +100,6 @@ Para una licencia temporal, durationDays expresa los días adicionales comprados
 El receptor debe conservar la licencia vigente si el nuevo expiresAt no cubre su vencimiento más durationDays × 86400 segundos. Nunca modificar el vencimiento firmado localmente. Para subsanar una renovación ya importada que perdió tiempo, emitir únicamente el tiempo que falta sobre la última licencia y comprobar la fecha final antes de firmar.
 
 El emisor 1.2.3 exige confirmar la licencia instalada cuando existe vigencia en su historial. Las emisiones anuladas administrativamente quedan excluidas de futuras renovaciones. Las entradas en papelera se excluyen de futuras renovaciones y no pueden servir como licencia base. Restaurar una entrada vuelve a hacerla disponible para el cálculo, sin alterar el documento ni su vencimiento firmado. Moverla a la papelera no revoca offline una licencia ya entregada. Una anulación no modifica el contrato v2 ni revoca offline el documento firmado. Consulta [el manual de LManager](../manual_contexto_LManagerApp.md#anular-una-emisión-y-confirmar-la-base--123).
+
+
+La política de papelera del emisor no altera el formato ni la validación criptográfica LMANAGER-LICENSE v2: se excluyen del cálculo local las emisiones cuyo `deletedAt` está definido. La purga automática tras 30 días aún no está implementada.
