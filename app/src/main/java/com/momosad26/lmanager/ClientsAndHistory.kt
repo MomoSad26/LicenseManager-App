@@ -174,8 +174,8 @@ internal fun ClientsScreen(db: LicenseDatabase, people: List<Client>, apps: List
                         Text(c.phone.ifBlank { "Sin teléfono" } + if (expanded == c.id) "  ▴" else "  ▾")
                         if (expanded == c.id) {
                             val rows by remember(c.id) { dao.licenses(c.id) }.collectAsState(emptyList())
-                            Text("Vigentes · " + rows.count { it.importedAt != null && it.annulledAt == null && it.replacedBy == null && (it.isPerpetual || (it.expiresAt ?: 0L) > now) })
-                            rows.filter { it.annulledAt == null && it.replacedBy == null }.forEach {
+                            Text("Vigentes · " + rows.count { it.deletedAt == null && it.importedAt != null && it.annulledAt == null && it.replacedBy == null && (it.isPerpetual || (it.expiresAt ?: 0L) > now) })
+                            rows.filter { it.deletedAt == null && it.annulledAt == null && it.replacedBy == null }.forEach {
                                 HorizontalDivider()
                                 Text(it.product(apps) + " · " + it.status(now))
                                 Text(it.deviceCode + " · " + formatDate(it.expiresAt), style = MaterialTheme.typography.bodySmall)
