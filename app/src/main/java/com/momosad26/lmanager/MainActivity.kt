@@ -263,6 +263,7 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
     var durationText by remember { mutableStateOf("365") }
     var perpetual by remember { mutableStateOf(false) }
     var generatedLicense by remember { mutableStateOf<IssuedLicenseEntity?>(null) }
+    var showImportPrompt by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
 
@@ -310,10 +311,15 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
     var confirmedBaseId by remember { mutableStateOf<String?>(null) }
     var choosingBase by remember { mutableStateOf(false) }
     val loaded: List<IssuedLicenseEntity>? by remember(selectedProfileId, deviceCode.trim()) {
-        dao.renewalCandidates(selectedProfileId.orEmpty(), deviceCode.trim())
+        dao.licensesForDevice(selectedProfileId.orEmpty(), deviceCode.trim())
     }.collectAsState(initial = null)
     val candidates = loaded.orEmpty().filter {
-        it.appId == selectedProfileId && it.deviceCode == deviceCode.trim() && it.annulledAt == null
+        it.appId == selectedProfileId && it.deviceCode == deviceCode.trim() &&
+            it.annulledAt == null && it.deletedAt == null && it.importedAt != null
+    }
+    val pendingDuplicate = loaded.orEmpty().any {
+        it.appId == selectedProfileId && it.deviceCode == deviceCode.trim() &&
+            it.annulledAt == null && it.deletedAt == null && it.importedAt == null
     }
     val live = candidates.filter { it.isPerpetual || (it.expiresAt ?: 0L) > now }
     val best = live.firstOrNull()
@@ -328,7 +334,10 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
         generatedLicense = null
         choosingBase = false
     }
-    LaunchedEffect(selectedProfileId, customerName, deviceCode, durationText, perpetual) { generatedLicense = null }
+    LaunchedEffect(selectedProfileId, customerName, deviceCode, durationText, perpetual) {
+        generatedLicense = null
+        showImportPrompt = false
+    }
 
     Scaffold(
         topBar = {
@@ -432,6 +441,7 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                     baseConfirmed = confirmedBase != null,
                     baseConflict = conflict,
                     historyLoaded = loaded != null,
+                    pendingDuplicate = pendingDuplicate,
                     chooseBase = { choosingBase = true },
                     reviewHistory = {
                         historyProfileId = selectedProfileId
@@ -451,7 +461,26 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                     perpetual = perpetual,
                     onPerpetualChange = { perpetual = it },
                     generatedLicense = generatedLicense,
+                    showImportPrompt = showImportPrompt,
                     busy = busy,
+                    onKeepPending = {
+                        showImportPrompt = false
+                        notice = "Licencia guardada en Pendientes."
+                    },
+                    onConfirmImported = { id ->
+                        scope.launch {
+                            val stamp = System.currentTimeMillis() / 1000L
+                            runCatching { database.updateImportStatus(id, stamp) }
+                                .onSuccess { changed ->
+                                    if (changed) {
+                                        generatedLicense = generatedLicense?.copy(importedAt = stamp)
+                                        showImportPrompt = false
+                                        notice = "Importación confirmada y licencia añadida al Historial."
+                                    } else notice = "No se pudo confirmar la importación de esta licencia."
+                                }
+                                .onFailure { notice = it.message ?: "No se pudo confirmar la importación." }
+                        }
+                    },
                     onGenerate = {
                         val profile = selectedProfile
                         val days = durationText.toIntOrNull()
@@ -486,7 +515,7 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                                                 }
                                                 val old = baseId?.let { dao.byId(it) }
                                                 if (baseId != null) require(old != null && old.deletedAt == null && old.annulledAt == null &&
-                                                    old.appId == profile.id && old.deviceCode == device) {
+                                                    old.importedAt != null && old.appId == profile.id && old.deviceCode == device) {
                                                     "La licencia base cambió. Selecciónala nuevamente."
                                                 }
                                                 if (maximum != null) require(old != null &&
@@ -501,7 +530,6 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                                                 val signed = LicenseIssuer.issue(profile, name, device, days, forever,
                                                     keyManager, carry).copy(clientId = personId)
                                                 dao.insertLicense(signed)
-                                                dao.reconcileEntitlement(profile.id, device, currentTime)
                                                 dao.saveGuard(IssueGuard(boot = boot, elapsed = android.os.SystemClock.elapsedRealtime(),
                                                     wall = System.currentTimeMillis()))
                                                 signed
@@ -511,8 +539,9 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                                     }.onSuccess {
                                         waitSeconds = 30
                                         generatedLicense = it
+                                        showImportPrompt = true
                                         confirmedBaseId = null
-                                        notice = "Licencia firmada y guardada en el historial."
+                                        notice = "Licencia generada y guardada en Pendientes."
                                     }.onFailure {
                                         notice = it.message ?: "No se pudo generar la licencia."
                                     }
@@ -540,6 +569,12 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                 )
                 LManagerTab.HISTORY -> LicenseHistory(
                     db = database, people = people, now = now, mode = historyMode, change = { historyMode = it },
+                    onStatusChanged = { id, importedAt ->
+                        if (generatedLicense?.licenseId == id) generatedLicense = generatedLicense?.copy(importedAt = importedAt)
+                        confirmedBaseId = null
+                        notice = if (importedAt == null) "Licencia movida a Pendientes."
+                            else "Importación confirmada y licencia añadida al Historial."
+                    },
                     onTrashed = { id ->
                         if (generatedLicense?.licenseId == id) generatedLicense = null
                         if (confirmedBaseId == id) confirmedBaseId = null
@@ -852,6 +887,7 @@ private fun IssueScreen(
     baseConfirmed: Boolean,
     baseConflict: Boolean,
     historyLoaded: Boolean,
+    pendingDuplicate: Boolean,
     chooseBase: () -> Unit,
     reviewHistory: () -> Unit,
     now: Long,
@@ -867,7 +903,10 @@ private fun IssueScreen(
     perpetual: Boolean,
     onPerpetualChange: (Boolean) -> Unit,
     generatedLicense: IssuedLicenseEntity?,
+    showImportPrompt: Boolean,
     busy: Boolean,
+    onKeepPending: () -> Unit,
+    onConfirmImported: (String) -> Unit,
     onGenerate: () -> Unit,
     onCopy: (IssuedLicenseEntity) -> Unit,
     onShare: (IssuedLicenseEntity) -> Unit
@@ -905,6 +944,10 @@ private fun IssueScreen(
             }
             if (deviceCode.isNotBlank()) {
                 if (!historyLoaded) Text("Consultando historial...")
+                if (historyLoaded && pendingDuplicate) Text(
+                    "Ya hay una licencia pendiente para esta aplicación y dispositivo. Puedes continuar, pero revisa antes de generar otra.",
+                    color = MaterialTheme.colorScheme.tertiary
+                )
                 if (renewal != null) {
                     Text(if (baseConfirmed) "Licencia base confirmada" else "Confirma la licencia que tiene instalada el cliente",
                         fontWeight = FontWeight.Bold)
@@ -952,6 +995,18 @@ private fun IssueScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { onShare(license) }) { Text("Compartir .lic") }
                             TextButton(onClick = { onCopy(license) }) { Text("Copiar") }
+                        }
+                        if (showImportPrompt && license.importedAt == null) {
+                            Text("¿La licencia fue importada por ${license.customerName}?")
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = onKeepPending) { Text("NO") }
+                                Button(onClick = { onConfirmImported(license.licenseId) }) { Text("SÍ") }
+                            }
+                        } else {
+                            Text(if (license.importedAt == null) "Estado: Pendiente de importación"
+                                else "Importación confirmada el ${formatDate(license.importedAt)}",
+                                style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
