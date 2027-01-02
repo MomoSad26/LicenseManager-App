@@ -442,7 +442,7 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                     baseConfirmed = confirmedBase != null,
                     baseConflict = conflict,
                     historyLoaded = loaded != null,
-                    pendingDuplicate = pendingDuplicate,
+                    pendingDuplicate = pendingDuplicate && generatedLicense == null,
                     chooseBase = { choosingBase = true },
                     reviewHistory = {
                         historyProfileId = selectedProfileId
@@ -501,6 +501,8 @@ private fun LManagerApp(database: LicenseDatabase, keyManager: SigningKeyManager
                                 val device = deviceCode.trim()
                                 val forever = perpetual
                                 val baseId = confirmedBase?.licenseId
+                                generatedLicense = null
+                                showImportPrompt = false
                                 busy = true
                                 notice = null
                                 scope.launch {
