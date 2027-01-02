@@ -320,6 +320,10 @@ El keystore Android de distribución es distinto de las claves ECDSA de licencia
 
 Una compilación Debug de PR confirma compilación, no firma release ni funcionamiento criptográfico en dispositivo. Confirmar artefacto y probar en hardware antes de distribuir. El workflow elimina el keystore temporal al terminar la tarea Release.
 
+## Protección de hora offline en clientes
+
+El `android-license-sdk` guarda cifrado con Android Keystore el último tiempo efectivo aceptado y lo compara al abrir y reanudar con UTC y `elapsedRealtime`. Si registró el 5 de enero y tras reiniciar el teléfono informa el 3, detecta el retroceso de dos días y bloquea temporalmente. Después del reinicio, el tiempo monotónico solo mide lo encendido; no se mide el intervalo apagado. Si la app no había observado una fecha posterior, no puede detectar alteraciones anteriores a la siguiente comprobación. No requiere servidor.
+
 ## 12. Compatibilidad, migración y límites
 
 - LManager emite v2 en esta rama.
