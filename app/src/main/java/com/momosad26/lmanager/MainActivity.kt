@@ -3,6 +3,7 @@ package com.momosad26.lmanager
 import androidx.room.withTransaction
 import com.momosad26.lmanager.data.IssueGuard
 import com.momosad26.lmanager.data.reconcileEntitlement
+import com.momosad26.lmanager.data.updateImportStatus
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.IconButton
