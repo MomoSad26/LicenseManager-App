@@ -26,7 +26,7 @@
 
 ## Identity and root recovery
 
-La primera raíz se inicializa explícitamente con **Crear / exportar clave raíz pública**. La emisión y los respaldos completos se detienen si la raíz no está disponible; no la regeneran silenciosamente. Después de reinstalar, restaura el respaldo completo v2, v3 o v4 antes de emitir nuevas licencias.
+La primera raíz se inicializa explícitamente con **Crear / exportar clave raíz pública**. La emisión y los respaldos completos se detienen si la raíz no está disponible; no la regeneran silenciosamente. Después de reinstalar, restaura el respaldo completo v2, v3, v4 o v5 antes de emitir nuevas licencias.
 
 1. Use **Clave raíz pública** to export the root PEM for pinning in client applications.
 2. Create **Respaldo completo** with a separate strong password (at least 12 characters) and save the resulting `.lmbak` outside the phone.
@@ -41,7 +41,7 @@ See [docs/FORMATO_RESPALDO.md](docs/FORMATO_RESPALDO.md) for backup formats and 
 
 - Newly issued licenses use v2.
 - Older v1 licenses remain documented. They do not contain their public key or a root-signed issuer certificate.
-- Full backup v4 extends v3 with administrative annulments. Full backup v3 adds clients, license history, links, renewals and reminder timestamps. Full backup v2 includes the root authority. Existing full backup v1 files remain restorable, but do not contain a root authority.
+- Full backup v5 adds manual import states to v4. Full backup v4 adds administrative annulments; v3 adds clients, license history, links, renewals and reminder timestamps. Full backup v2 includes the root authority. Existing full backup v1 files remain restorable, but do not contain a root authority.
 
 ## Build
 
