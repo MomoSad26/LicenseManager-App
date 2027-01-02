@@ -23,8 +23,6 @@ public final class LicenseClock {
     private static final String ALIAS = "lmanager.clock.v1";
     private static final String TRANSFORM = "AES/GCM/NoPadding";
     private static final long DAY = 86_400_000L;
-    private static final String MANUAL = "Activa «Fecha y hora automáticas» en los ajustes del dispositivo.";
-    private static final String DRIFT = "Activa «Fecha y hora automáticas» y espera a que el teléfono corrija la fecha y la hora.";
     private static final String ERROR = "No se pudo verificar el registro de hora. Vuelve a intentarlo. Si continúa, contacta con soporte sin borrar los datos.";
 
     public static final class Reading {
@@ -41,7 +39,7 @@ public final class LicenseClock {
     public static synchronized Reading check(Context context) {
         try {
             int boot = Settings.Global.getInt(context.getContentResolver(), Settings.Global.BOOT_COUNT);
-            boolean auto = Settings.Global.getInt(context.getContentResolver(), Settings.Global.AUTO_TIME) == 1;
+            // Manual time is allowed; detect material wall-clock drift against monotonic time.
             AtomicFile file = new AtomicFile(new File(context.getNoBackupFilesDir(), ALIAS));
             KeyStore keys = KeyStore.getInstance("AndroidKeyStore");
             keys.load(null);
@@ -51,7 +49,6 @@ public final class LicenseClock {
             JSONObject state = existing ? read(file, key, context) : new JSONObject();
             long elapsed = SystemClock.elapsedRealtime();
             long wall = System.currentTimeMillis();
-            if (!existing && !auto) return new Reading(0, MANUAL);
 
             long expected = wall;
             long floor = 0;
@@ -81,11 +78,11 @@ public final class LicenseClock {
             boolean pendingBoot = newBoot || state.optBoolean("pendingBoot", false);
             boolean stillAhead = pendingBoot && suspect != 0
                     && wall - expected >= DAY - 500 && Math.abs(wall - suspect) < DAY;
-            if (pendingBoot && auto && !stillAhead && wall > expected) expected = wall;
+            if (pendingBoot && !stillAhead && wall > expected) expected = wall;
             long offset = wall - expected;
             // Round to the nearest second to absorb sampling jitter at exactly +/-24h.
             boolean drift = Math.round(Math.abs(offset) / 1000.0) >= DAY / 1000;
-            boolean blocked = !auto || drift;
+            boolean blocked = drift;
             if (drift && offset > 0 && !pendingBoot) suspect = wall;
             if (!blocked) suspect = 0;
             long effective = Math.max(floor, expected);
@@ -95,7 +92,7 @@ public final class LicenseClock {
             if (existing && !pendingBoot && state.getBoolean("blocked") == blocked
                     && state.getLong("suspect") == suspect && elapsed - state.getLong("elapsed") < 1000
                     && state.getLong("effective") / 1000 == effective / 1000)
-                return new Reading(effective, drift ? DRIFT : auto ? null : MANUAL);
+                return new Reading(effective, drift ? "El reloj cambió 24 horas o más. Corrige la hora y vuelve a comprobar." : null);
             JSONObject next = new JSONObject()
                     .put("boot", boot).put("elapsed", elapsed).put("expected", expected)
                     .put("effective", effective).put("blocked", blocked)
