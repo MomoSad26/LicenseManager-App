@@ -87,3 +87,7 @@ Los respaldos completos nuevos incluyen la papelera. Al reinstalar con un respal
 ### Regla de la papelera y renovaciones
 
 Las licencias con `deletedAt` quedan fuera de la selección de licencia base y del cálculo de renovaciones. Restaurar limpia `deletedAt` y permite considerarlas otra vez según su vigencia firmada. Esto solo cambia el estado local del emisor; no revoca archivos `.lic` ya entregados. La eliminación automática a los 30 días aún no está implementada.
+
+### Código de dispositivo y hora
+
+El código se calcula de forma determinista a partir del SSAID de Android y el Package ID de esta app. Es específico por aplicación y normalmente se conserva tras reinstalar con la misma firma y usuario. Puede cambiar tras restablecer el teléfono de fábrica, cambiar usuario o cambiar la firma. La hora automática no es condición para usar la aplicación. El control offline compara UTC con tiempo monotónico y bloquea ante desvíos de 24 horas o más; no puede confirmar completamente el tiempo transcurrido durante un apagado.

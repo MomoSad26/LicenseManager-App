@@ -12,8 +12,13 @@ Este componente de LManager protege el cálculo de vigencia en los clientes Andr
 
 ## Política offline
 
-La primera lectura con hora automática establece la referencia. Los controles siguientes proyectan esa referencia con el tiempo transcurrido de Android, incluido el reposo. La diferencia acumulada se compara con 24 horas en ambas direcciones con precisión de segundos. Una corrección pequeña puede aceptarse con el ajuste automático activo, pero nunca reduce la hora efectiva ya registrada. El bloqueo no pausa el plazo. Una licencia perpetua conserva su condición y también exige el ajuste automático.
+La primera lectura con hora automática establece la referencia. Los controles siguientes proyectan esa referencia con el tiempo transcurrido de Android, incluido el reposo. La diferencia acumulada se compara con 24 horas en ambas direcciones con precisión de segundos. Una corrección pequeña puede aceptarse con el ajuste automático activo, pero nunca reduce la hora efectiva ya registrada. El bloqueo no pausa el plazo. Una licencia perpetua conserva su condición; la hora automática no es requisito.
 
 El estado es común a toda la instalación. Incluye el contador de arranques, la referencia proyectada, el máximo efectivo, el bloqueo y el adelanto sospechoso. Se escribe de forma atómica en el directorio excluido de copias de Android, cifrado y autenticado con AES-GCM y Android Keystore. Exclúyelo de cualquier exportación propia. Si el registro y la clave no concuerdan, se deniega el acceso. Reimportar, renovar o restaurar datos de negocio nunca reinicia el reloj.
 
-Tras reiniciar, el tiempo efectivo previo más el tiempo encendido marca un mínimo. Se requiere hora automática y se contrasta un adelanto ya detectado con el reloj observado. Sin conexión no se conoce el intervalo de apagado. La comprobación tras un reinicio es aproximada y no acredita la sincronización. La primera instalación tampoco reconstruye cambios anteriores. No requiere servidor ni permisos de red.
+Tras reiniciar, el tiempo efectivo previo más el tiempo encendido marca un mínimo. La hora automática es opcional y se contrasta un adelanto ya detectado con el reloj observado. Sin conexión no se conoce el intervalo de apagado. La comprobación tras un reinicio es aproximada y no acredita la sincronización. La primera instalación tampoco reconstruye cambios anteriores. No requiere servidor ni permisos de red.
+
+
+### Código de dispositivo y hora
+
+El código se calcula de forma determinista a partir del SSAID de Android y el Package ID de esta app. Es específico por aplicación y normalmente se conserva tras reinstalar con la misma firma y usuario. Puede cambiar tras restablecer el teléfono de fábrica, cambiar usuario o cambiar la firma. La hora automática no es condición para usar la aplicación. El control offline compara UTC con tiempo monotónico y bloquea ante desvíos de 24 horas o más; no puede confirmar completamente el tiempo transcurrido durante un apagado.
