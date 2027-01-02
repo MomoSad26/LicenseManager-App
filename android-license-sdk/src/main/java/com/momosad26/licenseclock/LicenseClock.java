@@ -99,7 +99,7 @@ public final class LicenseClock {
                     .put("suspect", suspect).put("pendingBoot", pendingBoot && blocked);
             if (key == null) key = generate();
             write(file, key, context, next);
-            return new Reading(effective, drift ? DRIFT : auto ? null : MANUAL);
+            return new Reading(effective, drift ? "El reloj cambió 24 horas o más. Corrige la hora y vuelve a comprobar." : null);
         } catch (Exception unavailable) {
             return new Reading(0, ERROR);
         }
