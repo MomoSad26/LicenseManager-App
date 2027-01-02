@@ -194,33 +194,21 @@ Si falta la raíz pública oficial, la aplicación debe fallar de forma segura y
 
 La compilación comercial debe detectar una configuración de raíz incompleta o incorrecta.
 
-## 6. CÓDIGO ÚNICO DEL DISPOSITIVO
+## 6. CÓDIGO ESTABLE DEL DISPOSITIVO
 
-Genera un código único y suficientemente aleatorio para identificar esta instalación de la aplicación.
+Genera el código de forma determinista a partir de SSAID (Android ID) y del Package ID de esta aplicación. No generes un UUID aleatorio por instalación ni dependas de preferencias privadas para conservar el valor.
 
-Utiliza el mismo principio empleado por Remesa Pro y Entreguita.
+Contrato común entre LManager y apps cliente:
+1. Leer `Settings.Secure.ANDROID_ID`. Si no está disponible o está vacío, fallar de forma segura y explicar que no se pudo obtener el código; no crear un UUID sustituto.
+2. Formar la entrada UTF-8 exacta: `LMANAGER-DEVICE-CODE-V1`, byte NUL, Package ID exacto de la app, byte NUL, SSAID.
+3. Calcular SHA-256 y tomar los primeros 16 bytes como 32 caracteres hexadecimales en mayúsculas.
+4. Añadir el prefijo legible propio de esa aplicación (por ejemplo PL-, EN- o RL-). Mantener el mismo algoritmo, normalización y formato en todas las pantallas y versiones.
 
-El código deberá:
+El Package ID separa los códigos por aplicación; no usar el mismo código entre apps distintas. El SSAID está limitado por Android según aplicación, certificado de firma y usuario. El código no es una prueba criptográfica de hardware ni impide clonar una instalación. Puede cambiar tras restablecimiento de fábrica, cambio de usuario o cambio de certificado de firma. Conservar la firma de cada app para actualizaciones.
 
-- Generarse una sola vez por instalación.
-- Guardarse de forma persistente.
-- Mantenerse después de cerrar la aplicación.
-- Mantenerse después de reiniciar el teléfono.
-- Mantenerse después de actualizar la APK.
-- Mantenerse al renovar una licencia.
-- Mantenerse aunque la licencia esté vencida.
-- Mantenerse durante un bloqueo de seguridad.
-- Poder copiarse fácilmente.
+Mostrarlo antes de activar, permitir copiarlo y utilizar exactamente el mismo valor para validación e importación tanto por archivo como por texto. No uses IMEI, número de teléfono, MAC, Advertising ID ni identificadores personales.
 
-Utiliza un prefijo propio y reconocible para la aplicación.
-
-No uses IMEI, número de teléfono, dirección MAC ni otros identificadores personales innecesarios.
-
-El código no debe regenerarse por un fallo de validación, por importar una licencia incorrecta ni por restaurar un respaldo de los datos comerciales.
-
-Evita que el sistema de respaldos automáticos de Android transfiera la identidad de activación a otro dispositivo.
-
-Documenta qué sucede al desinstalar la aplicación o borrar sus datos.
+El cálculo no requiere persistencia local y no se debe transferir mediante backups. Documentar sus límites. La decisión del usuario de no conservar licencias ya emitidas se aplica durante la migración al algoritmo nuevo.
 
 ## 7. PANTALLA DE ACTIVACIÓN OBLIGATORIA
 
@@ -355,23 +343,11 @@ https://github.com/MomoSad26/LicenseManager-App/tree/main/android-license-sdk
 
 Mantén la implementación sincronizada con las políticas oficiales de LManager.
 
-### 11.1. FECHA Y HORA AUTOMÁTICAS OBLIGATORIAS
+### 11.1. HORA AUTOMÁTICA OPCIONAL
 
-La aplicación debe comprobar localmente si Android tiene activada la opción Fecha y hora automáticas.
+No bloquear porque «Fecha y hora automáticas» esté desactivada. No exigir habilitarla para activar o usar la app y no mostrar instrucciones que la presenten como condición de acceso. Se puede ofrecer el ajuste como opción voluntaria, sin depender de él para recuperar acceso.
 
-Si está desactivada:
-
-- Bloquear temporalmente el acceso.
-- Impedir el uso de las funciones principales.
-- Conservar la licencia existente.
-- Conservar todos los datos del usuario.
-- Mostrar instrucciones para activar la opción.
-- Ofrecer un botón para abrir la configuración de fecha y hora de Android.
-- Ofrecer un botón para volver a comprobar.
-
-Esta comprobación debe realizarse sin solicitar permisos innecesarios ni requerir conexión a Internet.
-
-No modificar automáticamente la configuración del teléfono.
+El control se mantiene offline: comparar UTC del sistema y tiempo monotónico con la referencia protegida. Al alcanzar un desvío de 24 horas hacia adelante o atrás, bloquear temporalmente; restaurar el acceso cuando el reloj vuelva a ser coherente, siempre que la licencia siga vigente. Conservar estado y datos durante el bloqueo. No cambiar la configuración del teléfono.
 
 ### 11.2. DETECCIÓN DE MANIPULACIÓN DEL RELOJ
 
@@ -480,15 +456,15 @@ La pantalla de bloqueo deberá respetar el diseño visual de la aplicación e in
 
 > **ACCESO TEMPORALMENTE BLOQUEADO**
 >
-> Para continuar utilizando esta aplicación, debes activar la fecha y hora automáticas de tu dispositivo.
+> El reloj del dispositivo presenta una diferencia significativa. Corrige la fecha y hora y vuelve a comprobar.
 >
-> Una vez corregida la fecha y hora, recuperarás el acceso a todas las funciones siempre que tu licencia siga vigente.
+> Corrige la fecha y hora del dispositivo y pulsa Volver a comprobar. No es necesario activar la hora automática. Recuperarás el acceso si la licencia sigue vigente.
 >
 > [ABRIR CONFIGURACIÓN DE FECHA Y HORA]
 >
 > [VOLVER A COMPROBAR]
 
-Cuando el usuario active la hora automática y el reloj vuelva a ser coherente:
+Cuando el reloj vuelva a ser coherente, tanto si el usuario ajustó la hora manualmente como si usó la hora de red:
 
 - Recuperar automáticamente la licencia guardada.
 - Volver a validar su firma y vigencia.
@@ -869,7 +845,7 @@ Incluye pruebas de los siguientes escenarios.
 - Adelanto de 3 días.
 - Retroceso de 3 días.
 - Modificaciones pequeñas acumuladas.
-- Desviaciones inferiores al límite con hora automática.
+- Desviaciones inferiores al límite con ambos estados de hora automática.
 - Cambio natural de día.
 - Cambio de zona horaria.
 - Reinicio normal del dispositivo.
@@ -1056,4 +1032,8 @@ En LManager, una licencia marcada con `deletedAt` permanece disponible para rest
 
 ### Papelera en LManager
 
-El emisor excluye las emisiones con `deletedAt` de la selección de licencia base y del cálculo de renovación. Al restaurar, quedan de nuevo disponibles según la vigencia firmada. El movimiento a papelera no revoca archivos offline ya entregados. La purga automática a los 30 días está pendiente y no debe presentarse como implementada.
+El emisor excluye las emisiones con `deletedAt` de la selección de licencia base y del cálculo de renovación. Al restaurar, quedan de nuevo disponibles según la vigencia firmada. El movimiento a papelera no revoca archivos offline ya entregados. La purga automática a los 30 días está pendiente y no debe presentarse como implementada. 
+
+### Decisión actual: hora automática
+
+No exigir que Android tenga activada «Fecha y hora automáticas». Su estado puede observarse, pero nunca debe ser por sí solo motivo para bloquear. El usuario puede ajustar la hora manualmente; las verificaciones se basan en el reloj UTC contrastado con elapsedRealtime y el estado protegido.
