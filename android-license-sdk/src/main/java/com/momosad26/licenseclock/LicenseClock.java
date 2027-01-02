@@ -57,6 +57,7 @@ public final class LicenseClock {
             if (existing) {
                 int previousBoot = state.getInt("boot");
                 long previousElapsed = state.getLong("elapsed");
+                // Authenticated high-water mark: preserve the last accepted effective date across restarts.
                 floor = state.getLong("effective");
                 suspect = state.getLong("suspect");
                 newBoot = boot != previousBoot;
