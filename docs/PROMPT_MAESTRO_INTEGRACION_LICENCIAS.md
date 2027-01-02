@@ -351,21 +351,13 @@ El control se mantiene offline: comparar UTC del sistema y tiempo monotónico co
 
 ### 11.2. DETECCIÓN DE MANIPULACIÓN DEL RELOJ
 
-La aplicación debe comparar:
+Persistir en el almacenamiento privado excluido de copias una marca de tiempo efectiva protegida con Android Keystore y AES-GCM. Esta marca conserva el último tiempo efectivo aceptado y nunca debe retroceder al reimportar, renovar ni restaurar una licencia.
 
-- La hora UTC del sistema.
-- El tiempo monotónico de Android mediante elapsedRealtime.
-- La referencia temporal previamente guardada.
-- La última hora efectiva aceptada.
-- El estado de reinicio del dispositivo.
+En cada apertura, reanudación y cambio de hora, comparar la hora UTC del teléfono con la referencia proyectada mediante `SystemClock.elapsedRealtime()` y el contador de arranques. Si hay una discrepancia de 24 horas o más hacia adelante o atrás, bloquear la app hasta que la hora vuelva a ser coherente y revalidar la vigencia firmada.
 
-Si existe una discrepancia acumulada de 24 horas o más hacia adelante o hacia atrás, bloquear la aplicación.
+Ejemplo obligatorio: si la app registró el 5 de enero, el teléfono se reinicia y vuelve indicando el 3 de enero, detectar el retroceso de dos días y bloquear. Tras reiniciar, no se puede medir el intervalo apagado; usar el tiempo monotónico desde el nuevo arranque como mínimo. Si la app no observó la fecha posterior antes de que ocurriera la alteración, no afirmar que puede detectarla.
 
-La comparación debe basarse en el tiempo realmente transcurrido.
-
-No bloquear por el simple paso natural de las horas, los días o la medianoche.
-
-No considerar un cambio exclusivo de zona horaria como manipulación del reloj UTC.
+No bloquear por el paso natural de horas, días o medianoche. Un cambio exclusivo de zona horaria no altera UTC ni cuenta como manipulación. Mantener el control offline y no añadir dependencia de servidor.
 
 ### 11.3. PREVENCIÓN DE CAMBIOS PEQUEÑOS ACUMULADOS
 
