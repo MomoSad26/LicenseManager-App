@@ -136,6 +136,7 @@ private fun IssuedLicenseEntity.days(now: Long) = ((expiresAt ?: now) - now + 86
 
 private fun IssuedLicenseEntity.status(now: Long): String = when {
     annulledAt != null -> "Anulada"
+    importedAt == null -> "Pendiente de importación"
     replacedBy != null -> "Renovada"
     isPerpetual -> "Permanente"
     expiresAt == null || expiresAt <= now -> "Vencida"
@@ -173,7 +174,7 @@ internal fun ClientsScreen(db: LicenseDatabase, people: List<Client>, apps: List
                         Text(c.phone.ifBlank { "Sin teléfono" } + if (expanded == c.id) "  ▴" else "  ▾")
                         if (expanded == c.id) {
                             val rows by remember(c.id) { dao.licenses(c.id) }.collectAsState(emptyList())
-                            Text("Vigentes · " + rows.count { it.annulledAt == null && it.replacedBy == null && (it.isPerpetual || (it.expiresAt ?: 0L) > now) })
+                            Text("Vigentes · " + rows.count { it.importedAt != null && it.annulledAt == null && it.replacedBy == null && (it.isPerpetual || (it.expiresAt ?: 0L) > now) })
                             rows.filter { it.annulledAt == null && it.replacedBy == null }.forEach {
                                 HorizontalDivider()
                                 Text(it.product(apps) + " · " + it.status(now))
@@ -207,6 +208,7 @@ internal fun ClientsScreen(db: LicenseDatabase, people: List<Client>, apps: List
 @Composable
 internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long, mode: Int, change: (Int) -> Unit,
     profiles: List<AppProfileEntity>, selectedProfileId: String?, onSelectProfile: (String?) -> Unit,
+    onStatusChanged: (String, Long?) -> Unit,
     onTrashed: (String) -> Unit,
     renew: (IssuedLicenseEntity) -> Unit,
     onShare: (IssuedLicenseEntity) -> Unit, onCopy: (IssuedLicenseEntity) -> Unit) {
@@ -219,6 +221,7 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
     var editor by remember { mutableStateOf<IssuedLicenseEntity?>(null) }
     var pending by remember { mutableStateOf<IssuedLicenseEntity?>(null) }
     var annulPending by remember { mutableStateOf<IssuedLicenseEntity?>(null) }
+    var statusChangePending by remember { mutableStateOf<IssuedLicenseEntity?>(null) }
     var saving by remember { mutableStateOf(false) }
     val trash = mode == 3
     fun move(row: IssuedLicenseEntity, restore: Boolean) {
@@ -226,8 +229,13 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
         saving = true
         scope.launch {
             try {
-                val changed = if (restore) dao.restoreLicense(row.licenseId)
-                    else dao.trashLicense(row.licenseId, System.currentTimeMillis() / 1000L)
+                val stamp = System.currentTimeMillis() / 1000L
+                val changed = db.withTransaction {
+                    val result = if (restore) dao.restoreLicense(row.licenseId)
+                        else dao.trashLicense(row.licenseId, stamp)
+                    if (result == 1) dao.reconcileEntitlement(row.appId, row.deviceCode, stamp)
+                    result
+                }
                 if (changed == 1) {
                     if (!restore) onTrashed(row.licenseId)
                     Toast.makeText(context, if (restore) "Licencia restaurada en el historial"
@@ -238,6 +246,25 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
             } finally {
                 saving = false
             }
+        }
+    }
+    fun updateImportState(row: IssuedLicenseEntity, importedAt: Long?) {
+        if (saving) return
+        saving = true
+        scope.launch {
+            try {
+                val changed = db.updateImportStatus(row.licenseId, importedAt)
+                if (changed) {
+                    onStatusChanged(row.licenseId, importedAt)
+                    Toast.makeText(context,
+                        if (importedAt == null) "Licencia movida a Pendientes."
+                        else "Importación confirmada y licencia añadida al Historial.",
+                        Toast.LENGTH_LONG).show()
+                } else Toast.makeText(context, "No se pudo cambiar el estado de la licencia.", Toast.LENGTH_LONG).show()
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                Toast.makeText(context, "No se pudo cambiar el estado de la licencia.", Toast.LENGTH_LONG).show()
+            } finally { saving = false }
         }
     }
     fun annul(row: IssuedLicenseEntity) {
@@ -280,12 +307,19 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
         }
         SearchField(q, "Nombre, teléfono o dispositivo") { q = it }
         if (trash) Text("Papelera · $count", fontWeight = FontWeight.SemiBold)
-        else Row(Modifier.fillMaxWidth()) {
-            listOf("Todas", "Por vencer ($soon)", "Sin vincular").forEachIndexed { index, label ->
-                TextButton({ change(index) }, Modifier.weight(1f),
-                    colors = ButtonDefaults.textButtonColors(containerColor =
-                        if (mode == index) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)) {
-                    Text(label, style = MaterialTheme.typography.labelMedium)
+        else Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            listOf(
+                listOf(0 to "Historial", 1 to "Por vencer ($soon)"),
+                listOf(2 to "Sin vincular", 4 to "Pendientes")
+            ).forEach { group ->
+                Row(Modifier.fillMaxWidth()) {
+                    group.forEach { (value, label) ->
+                        TextButton({ change(value) }, Modifier.weight(1f),
+                            colors = ButtonDefaults.textButtonColors(containerColor =
+                                if (mode == value) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)) {
+                            Text(label, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
             }
         }
@@ -300,6 +334,7 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
                             Text(row.customerName + " · " + row.status(now), fontWeight = FontWeight.Bold,
                                 color = when {
                                     row.annulledAt != null -> MaterialTheme.colorScheme.error
+                                    row.importedAt == null -> MaterialTheme.colorScheme.tertiary
                                     row.replacedBy != null -> MaterialTheme.colorScheme.onSurfaceVariant
                                     row.isPerpetual -> MaterialTheme.colorScheme.primary
                                     row.days(now) <= 5L -> MaterialTheme.colorScheme.error
@@ -310,6 +345,11 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
                             Text(app + " · " + row.deviceCode, style = MaterialTheme.typography.bodySmall)
                             Text(formatDate(row.issuedAt) + " → " + formatDate(row.expiresAt),
                                 style = MaterialTheme.typography.bodySmall)
+                            if (row.importedAt == null) Text(
+                                "No cuenta para vigencia, renovaciones ni recordatorios hasta confirmar la importación.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
                             row.annulledAt?.let {
                                 Text("Anulada el ${formatDate(it)} · excluida de renovaciones",
                                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -317,7 +357,7 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
                             if (trash) {
                                 Text("Eliminada el ${formatDate(row.deletedAt)}", style = MaterialTheme.typography.bodySmall)
                                 TextButton(onClick = { move(row, true) }, enabled = !saving) { Text("Restaurar") }
-                                if (row.annulledAt == null) TextButton(onClick = { annulPending = row }, enabled = !saving) {
+                                if (row.annulledAt == null && row.importedAt != null) TextButton(onClick = { annulPending = row }, enabled = !saving) {
                                     Text("Anular emisión", color = MaterialTheme.colorScheme.error)
                                 }
                             } else {
@@ -345,8 +385,14 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
                                     if (client == null) TextButton({ editor = row }) { Text("+ Crear cliente y vincular") }
                                 }
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    if (row.annulledAt == null && row.replacedBy == null && !row.isPerpetual && profiles.any { it.id == row.appId }) {
+                                    if (row.annulledAt == null && row.importedAt != null && row.replacedBy == null &&
+                                        !row.isPerpetual && profiles.any { it.id == row.appId }) {
                                         TextButton({ renew(row) }) { Text("Renovar") }
+                                    }
+                                    if (row.annulledAt == null) TextButton(
+                                        onClick = { statusChangePending = row }, enabled = !saving
+                                    ) {
+                                        Text(if (row.importedAt == null) "Confirmar importación" else "Mover a Pendientes")
                                     }
                                     Spacer(Modifier.weight(1f))
                                     TextButton(onClick = { pending = row }, enabled = !saving,
@@ -355,7 +401,7 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
                                         Text(" Eliminar")
                                     }
                                 }
-                                if (row.annulledAt == null) TextButton(onClick = { annulPending = row }, enabled = !saving) {
+                                if (row.annulledAt == null && row.importedAt != null) TextButton(onClick = { annulPending = row }, enabled = !saving) {
                                     Text("Anular emisión", color = MaterialTheme.colorScheme.error)
                                 }
                             }
@@ -370,6 +416,32 @@ internal fun LicenseHistory(db: LicenseDatabase, people: List<Client>, now: Long
             Text("${page + 1} / $pages · $count")
             TextButton({ page++ }, enabled = page + 1 < pages) { Text("Siguiente ›") }
         }
+    }
+    statusChangePending?.let { row ->
+        val toPending = row.importedAt != null
+        AlertDialog(
+            onDismissRequest = { statusChangePending = null },
+            title = { Text(if (toPending) "¿Mover a Pendientes?" else "¿Confirmar importación?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(row.customerName + " · " + row.product(profiles), fontWeight = FontWeight.Bold)
+                    Text(row.deviceCode)
+                    Text(if (toPending)
+                        "La licencia dejará de contar para la vigencia, las renovaciones, Por vencer y los recordatorios."
+                        else "Confirmas que ${row.customerName} importó esta licencia. Pasará al Historial y podrá contar para la vigencia y las renovaciones.")
+                    Text("El archivo .lic firmado y su fecha de vencimiento no cambiarán.")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    statusChangePending = null
+                    updateImportState(row, if (toPending) null else System.currentTimeMillis() / 1000L)
+                }, enabled = !saving) {
+                    Text(if (toPending) "Sí, mover a Pendientes" else "Sí, confirmar importación")
+                }
+            },
+            dismissButton = { TextButton({ statusChangePending = null }) { Text("Cancelar") } }
+        )
     }
     annulPending?.let { row ->
         var confirmed by remember(row.licenseId) { mutableStateOf(false) }
