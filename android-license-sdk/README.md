@@ -16,7 +16,7 @@ La primera lectura con hora automática establece la referencia. Los controles s
 
 El estado es común a toda la instalación. Incluye el contador de arranques, la referencia proyectada, el máximo efectivo, el bloqueo y el adelanto sospechoso. Se escribe de forma atómica en el directorio excluido de copias de Android, cifrado y autenticado con AES-GCM y Android Keystore. Exclúyelo de cualquier exportación propia. Si el registro y la clave no concuerdan, se deniega el acceso. Reimportar, renovar o restaurar datos de negocio nunca reinicia el reloj.
 
-Tras reiniciar, el tiempo efectivo previo más el tiempo encendido marca un mínimo. La hora automática es opcional y se contrasta un adelanto ya detectado con el reloj observado. Sin conexión no se conoce el intervalo de apagado. La comprobación tras un reinicio es aproximada y no acredita la sincronización. La primera instalación tampoco reconstruye cambios anteriores. No requiere servidor ni permisos de red.
+El estado cifrado conserva el último tiempo efectivo aceptado como marca protegida. En cada comprobación, la hora UTC del teléfono se compara con la proyección monotónica desde esa marca. Después de reiniciar, el tiempo monotónico nuevo solo aporta el tiempo encendido desde el arranque; no se intenta calcular el intervalo apagado. Si la app registró el 5 de enero y, tras reiniciar, el teléfono informa el 3 de enero, la diferencia de dos días activa el bloqueo. Si la app no observó previamente una fecha posterior, no puede conocer una alteración ocurrida antes de la siguiente comprobación. No requiere servidor ni permisos de red.
 
 
 ### Código de dispositivo y hora
