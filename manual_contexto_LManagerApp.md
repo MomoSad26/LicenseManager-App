@@ -210,11 +210,11 @@ Se selecciona el perfil, se introduce nombre de cliente, código de dispositivo 
 6. coloca en el envelope v2 fingerprints, claves públicas, certificado, payload y firma;
 7. guarda la licencia completa en Room.
 
-La interfaz permite compartir un archivo .lic o copiar el JSON. El contenido copiado sirve también para pegarlo en el Probador.
+La emisión se guarda primero como pendiente de importación. LManager pregunta manualmente si el cliente ya importó el archivo: Sí la mueve al Historial y No la deja en Pendientes. Desde Pendientes se puede volver a compartir el mismo JSON o archivo. La fecha de vencimiento empieza al firmar y no cambia cuando se mueve entre estados. LManager no detecta la importación.
 
 ### Historial
 
-El historial local conserva el JSON completo de cada licencia emitida y permite copiarlo o compartirlo otra vez. El historial se incluye desde el respaldo completo v3.
+Historial conserva los registros cuya importación se confirmó; Pendientes conserva los registros aún no confirmados. Ambos estados guardan el JSON completo y permiten copiarlo o compartirlo. El estado de importación se conserva en el respaldo completo v5.
 
 ## 8. Almacenamiento y respaldos
 
@@ -226,12 +226,12 @@ Las claves privadas individuales y raíz se guardan cifradas en el almacenamient
 
 El archivo .lmbak individual conserva el formato LMANAGER-IDENTITY-BACKUP v1. Incluye solo la identidad de un perfil y sus metadatos. No incluye autoridad raíz, otros perfiles ni historial. Sigue siendo útil para recuperar una clave individual, pero no restaura la raíz de confianza.
 
-### 8.3 Respaldo completo v4
+### 8.3 Respaldo completo v5
 
-Formato: LMANAGER-FULL-BACKUP, versión 4.
+Formato: LMANAGER-FULL-BACKUP, versión 5.
 
 Incluye dentro del ciphertext:
-- clientes, teléfonos, historial, relaciones y fecha del último aviso preparado;
+- clientes, teléfonos, licencias importadas y pendientes con fecha de confirmación, relaciones y fecha del último aviso preparado;
 - todos los perfiles;
 - clave privada PKCS#8 y pública SPKI de cada perfil;
 - alias, UUID, nombre, Package ID y fecha;
@@ -251,7 +251,7 @@ Antes de importar, se descifra y valida el contenido, metadatos, huellas y parej
 
 ### 8.4 Recuperación después de reinstalación
 
-1. Antes de desinstalar, crear **Respaldo completo** v4.
+1. Antes de desinstalar, crear **Respaldo completo** v5.
 2. Mantener al menos dos copias externas del archivo y almacenar la contraseña por separado.
 3. Después de reinstalar, usar **Restaurar respaldo** y seleccionar el respaldo completo.
 4. Comprobar que se recuperaron la raíz y los perfiles antes de emitir licencias.
@@ -260,19 +260,19 @@ Si no se restaura la raíz, LManager no emitirá ni creará respaldos completos 
 
 El respaldo completo no incluye contraseña maestra, preferencias ni credenciales de firma Android del APK. No compartirlo: contiene claves privadas de emisión y la clave privada raíz.
 
-## Clientes, emisión y renovaciones · 1.2.1
+## Clientes, emisión y renovaciones
 
 - En **Clientes → Nuevo cliente**, escribe el nombre obligatorio y, si quieres, el teléfono. 👤 abre el selector de Android para elegir un número y rellenar ambos campos. La app solo solicita el contacto elegido. Ocho dígitos locales reciben +53. Para otros países escribe el prefijo internacional.
-- Busca por nombre o teléfono y pulsa una ficha para consultar aplicaciones, dispositivos y vigencia, editarla o eliminarla. Eliminar desvincula las licencias sin cambiar los documentos firmados. La vigencia se calcula con la fecha de emisión y el vencimiento, sin registrar pagos ni confirmar la activación en el teléfono.
+- Busca por nombre o teléfono y pulsa una ficha para consultar aplicaciones, dispositivos y vigencia, editarla o eliminarla. Eliminar desvincula las licencias sin cambiar los documentos firmados. La vigencia se calcula con la fecha de emisión y el vencimiento de licencias cuya importación confirmaste manualmente. LManager no detecta la importación.
 - En **Clientes → Sin vincular**, revisa los nombres históricos y sus dispositivos. Pulsa **Vincular** para elegir una ficha o **Crear cliente y vincular** para registrar al titular de esa licencia. Repite para cada registro. El sistema no fusiona nombres iguales. Puedes corregir la asociación en **Cambiar ficha**.
-- En **Emitir**, la lupa permite elegir una ficha. Escribir o editar el nombre manualmente deja la emisión sin vincular. El teléfono y el identificador interno no se incluyen en el archivo .lic. Tras una emisión correcta hay una espera global de 30 segundos. Puedes copiar y compartir durante la espera.
+- En **Emitir**, la lupa permite elegir una ficha. Escribir o editar el nombre manualmente deja la emisión sin vincular. El teléfono y el identificador interno no se incluyen en el archivo .lic. La emisión se guarda primero en Pendientes y pregunta si el cliente importó el archivo. Sí la pasa a Historial; No la deja pendiente. Desde Pendientes puedes volver a compartir el mismo archivo y confirmar la importación después. La fecha de vencimiento empieza al firmar. Tras una emisión correcta hay una espera global de 30 segundos.
 - **Historial** muestra diez resultados por página. Filtra por aplicación, nombre o teléfono. **Por vencer** incluye los próximos diez días, en orden de urgencia. El botón **Recordatorio** requiere una ficha con teléfono y prepara el mensaje de WhatsApp. Confirma tú el envío. La fecha de preparación no acredita entrega.
-- Usa **Renovar** para precargar los datos. Revisa la duración antes de firmar. Para el mismo perfil de aplicación y código de dispositivo se toma el mayor vencimiento no anulado, incluso si el nombre o la ficha cambian. No se suman licencias solapadas entre sí. Antes de firmar comprueba el desglose de días pendientes y nuevos. Si falta historial, recupera el respaldo completo v3 antes de renovar. Si sigue vigente, los días se añaden al vencimiento anterior. Si ya venció, se cuentan desde ahora. La fecha de emisión sigue siendo la real y durationDays refleja el plazo añadido. Las anteriores vigentes de esa instalación se conservan como renovadas y deja de generar avisos. Entrega el nuevo archivo al cliente para que lo importe. LManager no revoca archivos ya entregados.
-- La base Room migra de 1, 2 o 3 a 4 conservando las licencias originales. Crea un **Respaldo completo v4** nuevo después de actualizar y guarda el archivo y su contraseña por separado. Las copias previas no contienen la agenda ni el historial.
+- Usa **Renovar** para precargar los datos. Revisa la duración antes de firmar. Para el mismo perfil de aplicación y código de dispositivo se toma el mayor vencimiento de las licencias importadas, no anuladas ni eliminadas, incluso si el nombre o la ficha cambian. Las pendientes se excluyen de renovaciones, vigencia del cliente, Por vencer y recordatorios. No se suman licencias solapadas entre sí. Antes de firmar comprueba el desglose de días pendientes y nuevos. Si falta historial, recupera el respaldo completo v3 antes de renovar. Si sigue vigente, los días se añaden al vencimiento anterior. Si ya venció, se cuentan desde ahora. La fecha de emisión sigue siendo la real y durationDays refleja el plazo añadido. Las anteriores vigentes de esa instalación se conservan como renovadas y deja de generar avisos. Entrega el nuevo archivo al cliente para que lo importe. LManager no revoca archivos ya entregados.
+- La base Room migra de 1, 2, 3 o 4 a 5 conservando las licencias originales. Crea un **Respaldo completo v5** nuevo después de actualizar y guarda el archivo y su contraseña por separado. Los respaldos completos v1–v4 siguen siendo importables y sus registros se consideran del Historial.
 
 ## 9. Modelo de datos Room
 
-Base local lmanager.db v4. Client se guarda en clients. IssueGuard en issue_guard controla la pausa entre firmas. issued_licenses incorpora clientId, replacedBy, remindedAt, deletedAt y annulledAt opcionales. Las copias completas v1 y v2 se siguen admitiendo.
+Base local lmanager.db v5. Client se guarda en clients. IssueGuard en issue_guard controla la pausa entre firmas. issued_licenses incorpora clientId, replacedBy, remindedAt, deletedAt, annulledAt e importedAt opcionales. importedAt nulo indica Pendientes; un timestamp indica importación confirmada. Las copias completas v1 y v2 se siguen admitiendo.
 
 ### AppProfileEntity — app_profiles
 
